@@ -1,0 +1,8 @@
+"""Test settings: never read the developer's real ~/.binrunner/config.yaml; name the test sandbox and the
+test network share explicitly (the product default for write_projects is empty)."""
+import os
+
+os.environ["BINRUNNER_CONFIG"] = "/nonexistent/binrunner-test-config.yaml"
+os.environ.setdefault("BINRUNNER_WRITE_PROJECTS", "PilotShow_BR")
+os.environ.setdefault("BINRUNNER_DENY", "/Volumes/NAS")
+os.environ.setdefault("BINRUNNER_NETWORK", "/Volumes/NAS")

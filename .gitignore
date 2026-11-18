@@ -1,0 +1,8 @@
+.venv/
+out/
+*.protoset
+__pycache__/
+*.pyc
+.DS_Store
+binrunner.egg-info/
+.patches/

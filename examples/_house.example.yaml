@@ -1,0 +1,59 @@
+# House conventions (example) — shared by every show bible (`extends: _house`).
+# Example: copy to ~/.binrunner/bibles/_house.yaml and edit.
+# Lines marked DECIDE are proposals waiting on the editor; checks treat them as warnings only.
+version: 1
+
+naming:
+  # DECIDE: house sequence style. one common style is SHOW_YYMMDD[.rev][_TAG];
+  # the network-style alternative is SHOW_EP_STAGE_vN_YYMMDD (e.g. MYSHOW_104_RCv2_261003).
+  sequence: '^[A-Z0-9-]+_\d{6}(\.\d+)?(_[A-Z0-9]+)*$'
+  # Avid appends these on duplicate/relink/transcode/consolidate. A cut carrying them in a
+  # CUTS bin is a versioning smell (fine in OLD CUTS / ARCHIVE).
+  sequence_junk_suffixes: ['\.Copy\.\d+', '\.Relinked\.\d+', '\.Transcoded\.\d+', '\.Consolidated\.\d+']
+  tape: '^\d{6}_[A-Z]_\d{3}$'                    # YYMMDD_CAM_ROLL  e.g. 260404_A_003
+  scene: '^\d{6}_SC\d{2}_[A-Z0-9]+$'             # YYMMDD_SC##_SLUG e.g. 260404_SC03_POOLFIGHT
+  interview: '^(ITM|OTF|INTV)_[A-Z]+_\d{6}'      # ITM_/OTF_/INTV_ + CAST_YYMMDD
+
+bins:
+  binrunner_prefix: 'BR '        # every bin Binrunner creates starts with this
+  never_touch:                   # bin-name substrings Binrunner never writes to (any phase)
+    - CURRENT CUT
+  # Proposed tree for NEW shows (an existing show's bible overrides `required`):
+  proposed_tree: ['01 DAILIES', '02 INTERVIEWS', '03 BROLL', '04 MUSIC', '05 SFX', '06 GFX',
+                  '07 PULLS', '08 STRINGOUTS', '09 CUTS/CURRENT CUT', '09 CUTS/OLD CUTS', '10 TURNOVERS', 'BR']
+
+tracks:                          # DECIDE: track counts
+  video: {V1: picture, V2: gfx/titles}
+  audio: {A1-A8: dialogue, A9-A12: sfx, A13-A16: music}
+
+locator_colors:                  # DECIDE (Blue/Magenta match Frame.io's Avid export)
+  red: network note
+  yellow: EP/producer note
+  blue: review comment
+  magenta: general comment
+  green: story beat / bite
+  cyan: music
+  white: gfx/title needed
+  black: legal / S&P
+
+clip_colors:                     # DECIDE
+  green: used in cut
+  red: problem / do not use
+  orange: NOT RELEASED person on camera
+  purple: interview
+  blue: music
+
+ghost_clips:
+  # An AAF-import "ghost" keeps the file extension in its name and
+  # has no playable media; the real linked/transcoded clip next to it has no extension.
+  name_pattern: '\.(mp4|MP4|mov|MOV|m4v|mxf|wav|mp3)$'
+  rule: 'clip whose name ends in a media extension AND has no media refs = ghost; use its twin'
+
+legal:
+  same_first_name: []            # filled per show, e.g. two cast members both named Rio -> RIO_A / RIO_B
+
+decisions_open:
+  - house sequence naming style (date style vs network style)
+  - track counts and layout
+  - locator colour meanings
+  - clip colour meanings

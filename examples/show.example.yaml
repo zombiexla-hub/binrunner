@@ -1,0 +1,19 @@
+# Example show bible: copy to ~/.binrunner/bibles/<Avid project folder name>.yaml
+extends: _house
+version: 1
+show:
+  name: My Show
+  code: MYSHOW
+  format: {fps: 23.976, raster: 1920x1080}
+cast:
+  - {name: Alex Example, code: ALEX, release: RELEASED, aliases: [Alex]}
+  - {name: Rio Example, code: RIO_A, release: NOT_RELEASED, minor: true}
+  - {name: Rio Other, code: RIO_B, release: PENDING}
+naming:
+  sequence: '^MYSHOW_\d{3}_(AC|RC|FC)v\d+_\d{6}$'
+bins:
+  required: ['01 DAILIES', '02 INTERVIEWS', '09 CUTS/CURRENT CUT', '09 CUTS/OLD CUTS']
+  current_cut_bin: '09 CUTS/CURRENT CUT'
+  current_cut_max_sequences: 1
+legal:
+  same_first_name: [[RIO_A, RIO_B]]

@@ -1,0 +1,138 @@
+# Binrunner
+
+An assistant editor for Avid Media Composer on macOS, over MCP. Written by a working reality-TV editor.
+
+**It runs the bins. You run the cut.**
+
+Binrunner gives an AI agent (Claude, or any MCP client) the jobs an assistant editor does around a Media Composer
+project: morning dailies checks, media audits, bin hygiene, pulls, versioning cuts, notes onto locators, exports,
+cue sheets, legal logs, conform checks, turnover packages, online cleanup, bite ledgers. It reads Avid's own bin
+files directly and uses Media Composer's local API when Avid is open.
+
+> **Status: 0.1, early release.** Built and tested on one Mac (Apple silicon, macOS, Media Composer 2026.8) against
+> real reality-TV projects. Other Media Composer versions are untested. Read the safety rules before you let it write.
+
+Binrunner is an independent project. It is not made, endorsed or supported by Avid Technology. Avid and Media
+Composer are trademarks of Avid Technology, Inc.
+
+## What makes it different
+- **It writes bins Avid opens.** Pulls, string-outs, group clips and cleaned-up online copies are written as real
+  `.avb` bins, then verified by reading the saved bin back. No keystroke macros, no screen scraping.
+- **Plan first, always.** Every tool that can change anything returns a plan by default (`apply=false`). It acts
+  only when asked, only in a project you named as a sandbox, and only while Avid is idle.
+- **AE vocabulary.** Tools are named and scoped like the jobs on an AE's list, not like API calls.
+
+## Requirements
+- macOS with Media Composer (tested: 2026.8 on Apple silicon). Bin and file tools work without Avid running.
+- Python 3.11+
+- `ffmpeg` / `ffprobe` on PATH (`brew install ffmpeg`) for audio sync, exports and media prep.
+- Optional: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli` + a ggml model) for `transcribe`.
+
+## Install
+```sh
+python3 -m venv ~/.binrunner/venv
+~/.binrunner/venv/bin/pip install git+https://github.com/zombiexla-hub/binrunner.git
+~/.binrunner/venv/bin/binrunner-setup
+```
+`binrunner-setup` writes `~/.binrunner/config.yaml` (read-only defaults) and extracts Media Composer's local API
+schema from **your own installed copy** into `~/.binrunner/mcapi/`. No Avid schema, SDK or binary content ships with
+Binrunner. Re-run it with `--force` after a Media Composer update.
+
+Add it to your MCP client:
+```sh
+claude mcp add binrunner -- ~/.binrunner/venv/bin/binrunner-mcp          # Claude Code
+```
+Claude Desktop (`claude_desktop_config.json`):
+```json
+{"mcpServers": {"binrunner": {"command": "/Users/YOU/.binrunner/venv/bin/binrunner-mcp"}}}
+```
+Then ask: *"Run the dailies report on MyShow."*
+
+## Configure
+`~/.binrunner/config.yaml` (environment variables `BINRUNNER_<KEY>` override it):
+
+| key | default | what it does |
+|---|---|---|
+| `write_projects` | `[]` | Project folder names Binrunner may write bins in. **Empty = read-only.** |
+| `deny` | network mounts | Folders Binrunner never reads or walks. |
+| `network` | network mounts | Linked media here is flagged as a crash risk (exports die when a share drops). |
+| `project_roots` | `~/Documents/Avid Projects` | Where Avid projects live. |
+| `transcripts` | `~/Movies/Binrunner Transcripts` | `<project>/<Interview>-transcript.timing.jsonl` files. |
+| `whisper_cli`, `whisper_model` | `whisper-cli`, none | Engine for `transcribe`. |
+| `outputs` | `~/Movies/Binrunner Outputs` | Where exports land. |
+| `protoset` | `~/.binrunner/mcapi/mcapi.protoset` | API schema written by `binrunner-setup`. |
+
+House rules (bin layout, naming, track lanes, cast, legal flags) live in a per-show **bible**:
+`~/.binrunner/bibles/<project>.yaml`. Start from `examples/show.example.yaml` and `examples/_house.example.yaml`.
+
+### Setting up a write sandbox
+1. In Finder, duplicate your Avid project folder and give it a new name, e.g. `MyShow_BR`. The copy shares the
+   original's media; nothing is duplicated.
+2. Add `write_projects: [MyShow_BR]` to the config.
+3. Open `MyShow_BR` in Media Composer when you want Binrunner to write. Your real project is never a write target.
+
+`output` (exports) may run on any open project: it never writes bins. It uses two Avid export settings you create
+once in Media Composer: **BR Preview** (fast intermediate; Binrunner burns the sequence timecode into an H.264 for
+review) and **BR Master** (your delivery codec, no burn).
+
+## Tools
+**Read-only** (never change a bin; bins are read from private copies):
+
+| tool | job |
+|---|---|
+| `status`, `list_projects`, `list_bins`, `read_bin`, `where_is`, `open_bins` | What is in the project, and what Avid has open. |
+| `what_changed` | Added / removed / renamed / modified items since the last check. |
+| `media_check` | Online/offline audit: linked files by path, managed MXF by UMID. |
+| `bin_lint` | Bins against the bible: missing bins, crowded CURRENT CUT, naming, ghost clips, risky media, interrupted saves. |
+| `dailies_report` | The morning report: problems first, then worth a look, then ready. |
+| `pair_check` | Original + instrumental song pairs and their measured sync. |
+| `transcript_tracker` | Which interviews are transcribed, missing or late. |
+| `handoff_notes` | End-of-shift handoff from Binrunner's own run log. |
+| `conform_check` | Can this cut be onlined and delivered as it stands? |
+| `cue_sheet` | Music cue sheet from a cut (CSV + Markdown). |
+| `legal_log` | Legal flags located in the cut, cast releases, third-party items. |
+| `act_timing` | Act lengths and TRT against the format sheet. |
+| `turnover_sound` | Per-track lane check before a sound turnover. |
+| `bible_keep` | Proposes bible edits where the project drifted (never applied). |
+| `music_registry` | What each music file is; the cue sheet's source of truth. |
+| `bite_ledger` | Every interview bite a cut uses, where else it has been used, and its words. |
+| `sandbox_drift` | Does the sandbox still hold the real project's cuts? |
+| `bible_show` | Show the project's bible. |
+
+**Plan by default, act with `apply=true`** (sandbox only unless noted):
+
+| tool | job |
+|---|---|
+| `pull` | Search transcripts and build subclip pulls in a new `BR PULLS` bin. |
+| `group_pair` | In-sync audio group clips for original + instrumental song pairs. |
+| `group_angles` | Multicam-style groups synced from the audio, not timecode. |
+| `version_cut` | Keep only the live cut in CURRENT CUT; older cuts move to OLD CUTS. |
+| `notes_in` | Producer notes (email or doc text) onto locators on a copy of the cut, plus a checklist. |
+| `project_tidy`, `label_sequences`, `tidy_exports` | Bin order, sequence colours and names, export copies out of cut bins. |
+| `online_cleanup` | Clean online copy before master/AAF exports; original untouched, audio null-tested. |
+| `turnover_package` | One folder: sound check, cue sheet, conform report, AAF, reference QuickTime, checksums. |
+| `link_media` | AMA-link local files into a `BR` bin. |
+| `output` | Client preview with timecode burn-in, master, or sound-turnover AAF. Any open project; never writes bins. |
+| `prep_media`, `transcribe` | Media prep and transcription outside Avid; new files only, never overwrites. |
+
+## Safety rules
+- Writes go only to projects named in `write_projects`, only while Avid is idle, and only into bins Binrunner
+  creates (`BR ...`) or moves Avid itself performs. Every write is verified from the saved bin file.
+- Never: delete media, consolidate/transcode in Avid, relink a real project, touch the Attic, or edit a bin Avid
+  has open.
+- Network shares are not walked (a directory walk over SMB can wedge a slow NAS).
+- One writer at a time (`~/.binrunner/writer.lock`).
+- Binrunner reads and writes Avid's `.avb` bin format through [pyavb](https://github.com/markreidvfx/pyavb). That
+  format is not publicly documented by Avid; keep backups (Avid's Attic) and test on a sandbox first.
+
+## Testing without Avid
+```sh
+pip install pytest && pytest -q
+```
+Two promotion harnesses score Binrunner against a finished show without touching it:
+`python -m avidmcp.replay --key <show>.replay.yaml` (rebuilds the show day by day from Avid's Attic and checks the
+morning reports against what really went wrong) and `python -m avidmcp.faults --key <show>.faults.yaml` (plants
+faults in a scratch copy; pass = zero misses, zero false alarms).
+
+## License
+Apache-2.0. Dependencies keep their own licences (pyavb, pyaaf2, mcp, grpcio, protobuf, numpy, PyYAML).

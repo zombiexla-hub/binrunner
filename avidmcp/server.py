@@ -1,0 +1,369 @@
+"""Binrunner MCP server (stdio).
+
+Run:  binrunner-mcp   (or python -m avidmcp.server)
+Read tools read bins from private copies, MXF headers and Avid's live API; they never change a bin.
+Tools with an `apply` flag return a plan by default (apply=false). With apply=true they act only inside a
+project named in the write_projects setting (a sandbox copy of your show), with Avid idle; exports
+(`output`) may run on any open project and never write bins.
+"""
+from mcp.server.mcpserver import MCPServer
+
+from . import tools
+
+mcp = MCPServer(
+    name="binrunner",
+    instructions=("Binrunner is an assistant editor for Avid Media Composer. Read tools never change a bin. "
+                  "Tools with an `apply` flag return a plan unless apply=true; show the plan to the editor "
+                  "before applying. Writes happen only in a configured sandbox project. Project and bin names "
+                  "can be partial (e.g. 'MyShow', 'CURRENT CUT')."),
+)
+
+
+@mcp.tool(description="Is Media Composer running, idle, and which project is open. Lists known projects.")
+def status() -> dict:
+    return tools.status()
+
+
+@mcp.tool(description="List Avid projects found on this Mac.")
+def list_projects() -> list:
+    return tools.list_projects()
+
+
+@mcp.tool(description="List the bins in a project (Trash excluded unless asked).")
+def list_bins(project: str, include_trash: bool = False) -> dict:
+    return tools.list_bins(project, include_trash)
+
+
+@mcp.tool(description="Read one bin: its clips, sequences, groups and effects. kinds filters "
+                      "(clip, sequence, group, effect, motion_effect). with_media adds media paths.")
+def read_bin(project: str, bin: str, kinds: list[str] | None = None,
+             with_media: bool = False, limit: int = 500) -> dict:
+    return tools.read_bin(project, bin, kinds, with_media, limit)
+
+
+@mcp.tool(description="Find which bin holds a clip or sequence by name (substring, or regex=True).")
+def where_is(project: str, query: str, regex: bool = False, include_trash: bool = False) -> dict:
+    return tools.where_is(project, query, regex, include_trash)
+
+
+@mcp.tool(description="What changed in the project's bins since the last check (added, removed, "
+                      "renamed or modified items). The first run records a baseline.")
+def what_changed(project: str, include_trash: bool = False) -> dict:
+    return tools.what_changed(project, include_trash)
+
+
+@mcp.tool(description="Media online/offline audit: linked files by path, managed MXF by UMID. "
+                      "Offline clips listed first. Optional single bin.")
+def media_check(project: str, bin: str | None = None, rescan: bool = True) -> dict:
+    return tools.media_check(project, bin, rescan)
+
+
+@mcp.tool(description="Check a project's bins against its bible: missing/unfiled bins, CURRENT CUT "
+                      "crowding, sequence + interview naming, Avid junk suffixes, ghost clips, sequences "
+                      "pointing at masters in no bin, missing linked media. Errors first. Proposes fixes; "
+                      "never changes a bin.")
+def bin_lint(project: str, include_trash: bool = False) -> dict:
+    from .lint import lint_project
+    return lint_project(project, include_trash)
+
+
+@mcp.tool(description="Which bins are open in the live Avid session right now, with their paths and "
+                      "which have unsaved changes. Read-only.")
+def open_bins() -> dict:
+    return tools.open_bins()
+
+
+@mcp.tool(description="Find original + instrumental song pairs in a bin (default MUSIC) and measure their sync "
+                      "from the audio. READY = strong, consistent match; offset_s says how far the instrumental "
+                      "must slip (negative = instrumental has extra lead-in). REVIEW = do not group blindly. Read-only.")
+def pair_check(project: str, bin: str = "MUSIC", rescan: bool = False) -> dict:
+    return tools.pair_check(project, bin, rescan)
+
+
+@mcp.tool(description="Morning dailies report for a project: what needs the editor before cutting (problems first), "
+                      "what's worth a look, and what's ready. Combines what_changed, media_check, bin_lint, pair_check and "
+                      "the live Avid session. Writes a markdown copy to ~/.binrunner/reports. Never changes a bin.")
+def dailies_report(project: str, music_bin: str = "MUSIC") -> dict:
+    from .dailies import dailies_report as run
+    return run(project, music_bin)
+
+
+@mcp.tool(description="Where every interview stands on the way to a transcript: transcribed (a transcript file or "
+                      "transcription-log DB row found on local disk), missing, or late (older than the SLA, default 24 h, with no transcript). "
+                      "Generations of one interview (Name + Name.new.01) count once. TRANSCRIPTS lamp LIT when anything "
+                      "is late. Read-only; never opens a bin.")
+def transcript_tracker(project: str, bin: str | None = None, sla_hours: float | None = None) -> dict:
+    from .transcripts import transcript_tracker as run
+    return run(project, bin, sla_hours)
+
+
+@mcp.tool(description="Build in-sync audio group clips for original + instrumental song pairs (the music bin's READY pairs "
+                      "from pair_check). apply=false (default) returns the PLAN only: which pairs, how many head frames each side is "
+                      "trimmed by, what gets skipped and why. apply=true WRITES: fresh unmarked subclips + one group per pair into "
+                      "Binrunner's own 'BR GROUPS <date>' bin, then verifies every group's sync from the bin file and stops at the "
+                      "first failure. Writes are refused unless the open project is on the sandbox allow-list and Avid is idle. "
+                      "Never touches the source bin (opened read-only), never deletes.")
+def group_pair(project: str, bin: str = "MUSIC", only: list[str] | None = None,
+               dest_bin: str | None = None, apply: bool = False) -> dict:
+    from .groups import group_pair as run
+    return run(project, bin, only, dest_bin, apply)
+
+
+@mcp.tool(description="End-of-shift handoff: what Binrunner did since the last handoff (done), what broke, and what is "
+                      "waiting on the editor (REVIEW pairs, dailies problems, late transcripts). Built from Binrunner's own "
+                      "run receipts; writes a markdown copy to ~/.binrunner/reports. Never touches Avid.")
+def handoff_notes(project: str, hours: float = 12.0) -> dict:
+    from .handoff import handoff_notes as run
+    return run(project, hours)
+
+
+@mcp.tool(description="Media prep outside Avid (writes NEW files only; never a bin, an Avid project folder or the NAS; never "
+                      "overwrites). mode='pair_mux': original+instrumental -> one 4-channel WAV (A1-2 original, A3-4 instrumental "
+                      "shifted by the measured offset and loudness-matched), re-measured after writing; the fallback to group clips. "
+                      "mode='loudness': LUFS/true peak of every clip in a bin (writes nothing). mode='burn_tc': H.264 review copy "
+                      "with a timecode window (pass src). apply=false (default) returns the plan only.")
+def prep_media(project: str = "", mode: str = "pair_mux", bin: str = "MUSIC", only: str | None = None,
+               out_dir: str | None = None, src: str | None = None, apply: bool = False) -> dict:
+    from . import prepmedia
+    if mode == "pair_mux":
+        return prepmedia.pair_mux(project, bin, only, out_dir, apply)
+    if mode == "loudness":
+        return prepmedia.bin_loudness(project, bin)
+    if mode == "burn_tc":
+        if not src:
+            return {"error": "burn_tc needs src (a video file path)"}
+        import os
+        out = os.path.join(out_dir, os.path.splitext(os.path.basename(src))[0] + "_TCW.mp4") if out_dir else None
+        return prepmedia.burn_tc(src, out=out, apply=apply)
+    return {"error": f"unknown mode {mode!r} (pair_mux | loudness | burn_tc)"}
+
+
+@mcp.tool(description="Keep only the live cut in CURRENT CUT: superseded sequences move to OLD CUTS with Avid's own Move "
+                      "(same sequence, nothing copied or deleted), then the bin FILES are checked (moved ones in OLD CUTS with the "
+                      "same media refs, gone from CURRENT CUT, live cut untouched). Keeps the newest by default or `keep` by name. "
+                      "apply=false (default) returns the plan. Writes only in a sandbox project, one writer at a time; the receipt "
+                      "carries the undo.")
+def version_cut(project: str, keep: str | None = None, apply: bool = False) -> dict:
+    from .versioncut import version_cut as run
+    return run(project, keep, apply)
+
+
+@mcp.tool(description="Producer/network notes -> locators on a Binrunner COPY of the cut + a per-version notes checklist. "
+                      "notes_file = plain text (email, doc, 'M:SS note' lines). Timed notes land at their timecode (open locator "
+                      "colour), untimed ones just after the previous note and are flagged approximate, global notes go on the "
+                      "checklist only. apply=false (default) = plan + checklist. apply=true duplicates the cut (new mob id; the "
+                      "original is never marked) into 'BR NOTES <date>' and adds the locators; idempotent. compare_to = a later "
+                      "version: which notes it changed (ADDRESSED?) vs left as they were (OPEN) — evidence, not a verdict.")
+def notes_in(project: str, notes_file: str, sequence: str, author: str = "Notes", apply: bool = False,
+             compare_to: str | None = None) -> dict:
+    from .notesin import notes_in as run
+    return run(project, notes_file, sequence, author, apply, compare_to)
+
+
+@mcp.tool(description="Night AE: transcribe every interview the transcript tracker calls missing/late with whisper.cpp "
+                      "(settings whisper_cli + whisper_model; Marker Studio's engine if installed), straight from the media drive, "
+                      "into <transcripts>/<project>/ named after the interview. start=false (default) returns the plan (interviews, media, hours, estimate); "
+                      "start=true launches it detached and returns the log path. Resumable; never touches Avid or the NAS.")
+def transcribe(project: str, only: str | None = None, start: bool = False) -> dict:
+    from . import transcribe as t
+    return t.start(project, only) if start else t.plan(project, only)
+
+
+@mcp.tool(description="Pull every bite where someone talks about something: searches the show's transcripts (query = words that "
+                      "must all appear, \"quoted phrases\", a|b alternatives; who = a cast name/code from the bible). apply=false "
+                      "(default) lists the bites with source TCs. apply=true makes one subclip per bite in 'BR PULLS <date>' "
+                      "(sandbox only, one writer at a time), named '<WHO> | <first words> | <TC>', verified from the bin file.")
+def pull(project: str, query: str, who: str | None = None, context_s: float = 1.0, max_bites: int = 40,
+         apply: bool = False) -> dict:
+    from .pull import pull as run
+    return run(project, query, who, context_s, max_bites, apply)
+
+
+@mcp.tool(description="Send out a cut the way an AE does. profile=preview (client review: Avid preset BR Preview, then an H.264 with the sequence timecode burned in), master (BR Master = ProRes 422 HQ, no burn) or turnover (sound turnover AAF via Avid's 'AAF' preset, verified: tracks + length). Avid exports the sequence (default = the live cut in CURRENT CUT) "
+                      "with a named export setting to a LOCAL folder as <SEQUENCE>_<STAGE>_<YYMMDD> (never overwrites, never "
+                      "the NAS), checks the file's duration against the sequence, makes an H.264 review copy with a timecode "
+                      "window, and logs it (who it is for) in the distribution log. apply=false (default) = plan + preflight "
+                      "(missing/network linked media; allow_missing=true exports anyway with Media Offline slates). apply=true = any open project (bins opened read-only), Avid Idle, one writer at a time.")
+def output(project: str, profile: str = "preview", sequence: str | None = None, stage: str | None = None,
+           export_setting: str | None = None, to: list[str] | None = None, apply: bool = False,
+           allow_missing: bool = False) -> dict:
+    from .output import output as run
+    return run(project, sequence, stage, export_setting, to, apply, allow_missing=allow_missing, profile=profile)
+
+
+@mcp.tool(description="Lead AE conform check (read-only): can this cut be onlined and delivered as it stands? Every source "
+                      "the cut plays (default = the live cut in CURRENT CUT): offline MXF / missing or network-linked files, "
+                      "placeholders, low-res proxies vs low-res sources, foreign codecs, frame-rate mismatches, originals gone; "
+                      "plus a relink list with same-name candidates on local drives. Writes a report to ~/.binrunner/reports.")
+def conform_check(project: str, sequence: str | None = None, rescan: bool = True) -> dict:
+    from .conform import conform_check as run
+    return run(project, sequence, rescan)
+
+
+@mcp.tool(description="Music cue sheet from a cut (read-only; CSV + Markdown to ~/.binrunner/reports): one row per cue "
+                      "with title, artist, record in/out, duration, usage (BI = background instrumental, BV = background "
+                      "vocal), tracks and source file. SFX are listed apart. Composer/publisher/PRO columns are left blank "
+                      "for the editor or music supervisor.")
+def cue_sheet(project: str, sequence: str | None = None, gap_seconds: float = 1.0) -> dict:
+    from .cuesheet import cue_sheet as run
+    return run(project, sequence, gap_seconds)
+
+
+@mcp.tool(description="Legal log for a cut (read-only): the bible's legal flags searched in the interview transcripts and "
+                      "LOCATED in the cut by record timecode (only lines the cut actually plays), cast releases for everyone "
+                      "the cut shows, third-party footage (social/YouTube/stock pulls), and commercial or explicit music. "
+                      "Writes a report to ~/.binrunner/reports.")
+def legal_log(project: str, sequence: str | None = None) -> dict:
+    from .legal import legal_log as run
+    return run(project, sequence)
+
+
+@mcp.tool(description="Act timing (read-only): act lengths and TRT against the bible's format sheet. Acts = act sequences "
+                      "in the cut bin, else breaks of black+silence >= break_seconds inside the cut, else the whole cut.")
+def act_timing(project: str, sequence: str | None = None, break_seconds: float = 1.0) -> dict:
+    from .acttiming import act_timing as run
+    return run(project, sequence, break_seconds)
+
+
+@mcp.tool(description="Sound turnover check (read-only): per audio track its lane (Avid track name, else the house layout), "
+                      "what sits on it (dialogue / music / sfx / tone), format, mute/solo; flags clips on the wrong lane, muted "
+                      "or soloed tracks, unnamed tracks with clips. Report to ~/.binrunner/reports. AAF export is a later step.")
+def turnover_sound(project: str, sequence: str | None = None) -> dict:
+    from .turnover import turnover_sound as run
+    return run(project, sequence)
+
+
+@mcp.tool(description="Propose bible edits where the project drifted (never applied): a track map from the live cut's "
+                      "track names, naming-rule exceptions, unknown root bins, interview names that look like a cast member "
+                      "(alias to add), final cut name/length. Writes a proposal file to ~/.binrunner/reports.")
+def bible_keep(project: str) -> dict:
+    from .biblekeep import bible_keep as run
+    return run(project)
+
+
+@mcp.tool(description="Build a turnover package for one cut in ONE local folder: sound turnover check, music cue sheet, "
+                      "conform report, MANIFEST with checksums; apply=true also exports the sound AAF (verified) and a "
+                      "reference QuickTime with a timecode-burned review copy. Never overwrites (folder gets _v2).")
+def turnover_package(project: str, sequence: str | None = None, apply: bool = False, with_reference: bool = True,
+                     to: list[str] | None = None) -> dict:
+    from .package import turnover_package as run
+    return run(project, sequence, apply, with_reference, to)
+
+
+@mcp.tool(description="Put a project's bins in order: CURRENT CUT keeps only the live cut, its other "
+                      "clips go to '<cut bin> - SOURCES', older sequences and sequences from old_cuts_from bins go to OLD "
+                      "CUTS, loose root bins (file_into_archive, except keep_root) go to the archive folder, empty and "
+                      "Binrunner test bins go to '_BINRUNNER'. Never deletes. apply=false = plan. stage='items' needs Avid "
+                      "open (MoveBinItems, verified from bin files); stage='files' needs Avid closed (whole-bin moves).")
+def project_tidy(project: str, apply: bool = False, stage: str = "items", old_cuts_from: list[str] | None = None,
+                 file_into_archive: list[str] | None = None, keep_root: list[str] | None = None) -> dict:
+    from .projtidy import project_tidy as run
+    return run(project, apply, stage, old_cuts_from=old_cuts_from or (), file_into_archive=file_into_archive or (),
+               keep_root=keep_root or ())
+
+
+@mcp.tool(description="Colour + name every sequence by the house bible's sequence_labels: the current cut "
+                      "green and renamed Show_YYMMDD_INITIALS (last_change = YYMMDD of its last real change), finals blue "
+                      "+ '_FINAL', export copies purple + '_EXPORT', all others red. Skips Trash and _BINRUNNER. "
+                      "apply=false = plan; apply=true (sandbox guard) verifies every change from the bin files.")
+def label_sequences(project: str, show: str, last_change: str, finals: list[str] | None = None, initials: str = "LG",
+                    apply: bool = False) -> dict:
+    from .projtidy import label_plan, apply_labels
+    from .mcapi import MCAPI
+    from .guard import check_write, WriteRefused
+    from . import writer
+    steps = label_plan(project, show, last_change, finals or (), initials)
+    if not apply:
+        return {"project": project, "mode": "plan only", "changes": [{k: s[k] for k in ("bin", "name", "new_name", "color", "role")} for s in steps]}
+    c = MCAPI(timeout=30.0)
+    try:
+        check_write(c)
+    except WriteRefused as e:
+        return {"project": project, "ok": False, "refused": str(e)}
+    with writer.job("label_sequences", project):
+        res = apply_labels(c, steps)
+    return {"project": project, "ok": all(r["ok"] for r in res), "changed": len(res), "results": res}
+
+
+@mcp.tool(description="Online cleanup before master/AAF turnover exports (never client previews). Works on an "
+                      "Avid-native COPY '<seq>_ONLINE_<day>' in bin 'BR ONLINE <day>'; the original is never touched. "
+                      "stage='plan' (read-only, scratch copy) | 'duplicate' (Avid open: make the copy) | 'edit' (Avid CLOSED: "
+                      "wrong-lane clips -> next free track in the lane, new track only if all busy; discard muted clips, muted "
+                      "tracks, hidden video above the video monitor, locators; REVERB/MUSIC OPTIONS untouched; gates: integrity, "
+                      "lengths, no wrong-lane left; apply=true writes with a backup) | 'verify' (Avid open: open/close twice + "
+                      "track read-back) | 'nulltest' (export + audio null vs reference= .mov of the original). Sandbox only.")
+def online_cleanup(project: str, stage: str = "plan", apply: bool = False, sequence: str | None = None,
+                   online: str | None = None, day: str | None = None, reference: str | None = None) -> dict:
+    from .online import online_cleanup as run
+    return run(project, sequence=sequence, stage=stage, apply=apply, day=day, online=online, reference=reference)
+
+
+@mcp.tool(description="Music registry: what each music file IS (title, artist, version, explicit, composer, publisher, PRO, "
+                      "licence), keyed by source file name; the cue sheet reads it instead of clip names. action='list' | "
+                      "'reconcile' (project[, sequence]: add a PROPOSED entry for every music file the cut uses that is not "
+                      "registered: YouTube page title when the file name carries a video id, else file tags, else the file "
+                      "name) | 'set' (file + any of title/artist/version/explicit/composer/publisher/pro/licence/source/note "
+                      "-> confirmed) | 'confirm' (files: accept proposals as they are). Local file only; never the NAS.")
+def music_registry(action: str = "list", project: str | None = None, sequence: str | None = None, file: str | None = None,
+                   files: list[str] | None = None, title: str | None = None, artist: str | None = None,
+                   version: str | None = None, explicit: bool | None = None, composer: str | None = None,
+                   publisher: str | None = None, pro: str | None = None, licence: str | None = None,
+                   source: str | None = None, note: str | None = None) -> dict:
+    from .musicreg import music_registry as run
+    f = {k: v for k, v in dict(title=title, artist=artist, version=version, explicit=explicit, composer=composer,
+                               publisher=publisher, pro=pro, licence=licence, source=source, note=note).items() if v is not None}
+    return run(action, project=project, sequence=sequence, file=file, files=files, **f)
+
+
+@mcp.tool(description="Bite ledger (Phase 4, read-only): every interview bite a cut uses, in record order: who, interview "
+                      "time (consolidated pieces map back to the full interview), transcript text, how many clips make up "
+                      "the bite, repeats inside the cut, and which other cuts in the project carry the same bite (Binrunner "
+                      "and export copies and stringouts are not counted as reuse). Default sequence = the live cut. "
+                      "who= filters by cast member. Writes a report + ~/.binrunner/ledger/<project>.json.")
+def bite_ledger(project: str, sequence: str | None = None, who: str | None = None, write_file: bool = True) -> dict:
+    from .biteledger import bite_ledger as run
+    return run(project, sequence=sequence, who=who, write_file=write_file)
+
+
+@mcp.tool(description="Read-only: does a sandbox still hold the real project's cuts? Compares every sequence in both "
+                      "projects (matched by mob id) by edit structure (per-track components, positions, lengths, source "
+                      "clips). Run before trusting any sandbox export; drift = something edited the sandbox cut.")
+def sandbox_drift(sandbox: str, real: str) -> dict:
+    from .drift import sandbox_drift as run
+    return run(sandbox, real)
+
+
+@mcp.tool(description="Move Avid's '<cut>.Exported.NN' copies (left by AAF exports) out of the cut bins into the "
+                      "'AAF EXPORTS' bin, verified from the bin files (same mob ids, nothing else touched). apply=false = plan.")
+def tidy_exports(project: str, apply: bool = False) -> dict:
+    from .aafexports import tidy_exports as run
+    return run(project, apply)
+
+
+@mcp.tool(description="Multicam-style group clips for 2+ angles of the same moment, synced from the AUDIO (camera "
+                      "timecodes rarely agree). Setups come from clip-name prefixes (SETUP_A, SETUP_B...) or are listed. "
+                      "Each angle is measured against the first; an unsure angle sends its setup to REVIEW. apply=true "
+                      "(sandbox only) builds subclips + groups in a 'BR GROUPS' bin and verifies every angle's sync point.")
+def group_angles(project: str, bin: str, setups: list[dict] | None = None, dest_bin: str | None = None,
+                 apply: bool = False) -> dict:
+    from .multigroup import group_angles as run
+    return run(project, bin, setups, dest_bin, apply)
+
+
+@mcp.tool(description="AMA-link local media files into a Binrunner 'BR ' bin (sandbox only; never the NAS, never copies).")
+def link_media(project: str, files: list[str], bin: str | None = None, apply: bool = False) -> dict:
+    from .multigroup import link_media as run
+    return run(project, files, bin, apply)
+
+
+@mcp.tool(description="Show the project's bible.yaml (house rules every check lints against).")
+def bible_show(project: str) -> dict:
+    return tools.bible_show(project)
+
+
+def main():
+    mcp.run("stdio")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,33 @@
+[project]
+name = "binrunner"
+version = "0.1.0"
+description = "An assistant editor for Avid Media Composer, over MCP. It runs the bins. You run the cut."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+  "grpcio>=1.60",
+  "protobuf>=4.25",
+  "pyavb>=1.4",
+  "pyyaml>=6",
+  "mcp>=2",
+  "numpy>=1.26",
+  "pyaaf2>=1.7",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Source = "https://github.com/zombiexla-hub/binrunner"
+
+[project.scripts]
+binrunner-mcp = "avidmcp.server:main"
+binrunner-setup = "avidmcp.setup_mac:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["avidmcp"]

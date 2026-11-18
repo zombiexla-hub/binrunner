@@ -1,0 +1,298 @@
+"""pull (Phase 2, Day AE): "pull every bite where X talks about Y" -> a pull bin of subclips.
+
+  search   Marker Studio transcripts (~/Movies/Marker Studio/<project>/*-transcript.timing.jsonl, written by
+           `transcribe`) for a query, optionally limited to one cast member (bible cast name/code/aliases).
+           Query: words (all must appear in the bite), "quoted phrases", a|b alternatives. Neighbouring hit
+           segments merge into one bite; each bite gets `context_s` of handle either side.
+  plan     each bite -> the interview clip to cut it from (the managed '.new.NN' transcode when it is full
+           length, else the linked master) and head/end frames at that clip's own edit rate
+  apply    sandbox only, one writer at a time: 'BR PULLS <date>' bin, one subclip per bite named
+           '<who> | <first words> | <source TC>', verified by reading the bin back. Never touches the
+           interview bin (subclips are created INTO the BR bin).
+"""
+import datetime as dt, glob, json, os, re, time
+
+from . import bible as biblemod, config, paths, project as proj, store, tools
+from .transcripts import base_name, _config
+
+OUT_ROOT = os.path.expanduser(config.setting("transcripts", "~/Movies/Binrunner Transcripts"))
+
+
+def _terms(query):
+    """-> list of alternatives; each alternative = list of required terms (phrases kept whole)."""
+    alts = []
+    for alt in query.split("|"):
+        terms = [t.strip().lower() for t in re.findall(r'"([^"]+)"|(\S+)', alt) for t in t if t.strip()]
+        if terms:
+            alts.append(terms)
+    return alts
+
+
+# Transcripts carry no speaker labels. the editor's 2026-11-07 review flagged a pull that was the INTERVIEWER talking
+# ("You mentioned you leaned on your pastor.") and one that opened on the cast's reply filler ("no that's a good
+# point..."). Strong question openers only: "when you / why do you / are you" also start real cast lines.
+_INTERVIEWER = re.compile(
+    r"^\W*(so,?\s+|and\s+|okay,?\s+|ok,?\s+)?(you mentioned|you said|you talked about|tell me|talk (to me )?about|"
+    r"can you (tell|talk|speak|describe|explain)|could you (tell|talk|speak|describe)|how would you describe|"
+    r"have you (ever|done|met|talked)|describe)\b", re.I)   # not "do you know": Greta's Bend line quotes it
+_ACK = re.compile(r"\b(good|great|interesting) (point|question)\b", re.I)
+
+
+def is_interviewer(text):
+    return bool(_INTERVIEWER.search(text or ""))
+
+
+def _hit(text, alts):
+    t = text.lower()
+    return any(all(re.search(r"\b" + re.escape(term), t) for term in terms) for terms in alts)
+
+
+def _close(a, b):
+    """Clip names drift from the cast list (Mari/Marisol, Delia/Della): prefix of >= 4 letters, or one edit."""
+    if not a or not b:
+        return False
+    if len(a) >= 4 and len(b) >= 4 and (a.startswith(b) or b.startswith(a)):
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1] <= 1 and len(a) >= 4
+
+
+def _cast_match(who, interview, bible):
+    if not who:
+        return True
+    w = who.lower()
+    names = {w}
+    for c in (bible or {}).get("cast") or []:
+        keys = {str(c.get("name", "")).lower(), str(c.get("code", "")).lower(),
+                str(c.get("name", "")).split(" ")[0].lower()} | {str(a).lower() for a in c.get("aliases") or []}
+        if w in keys or any(_close(w, k) for k in keys if " " not in k):
+            names |= keys
+    iv = interview.lower()
+    head = re.split(r"[_\s]", iv)[0]               # 'mari' from 'mari_interview_2'; 'priyainterview' stays whole
+    head = head[:-len("interview")] if head.endswith("interview") and len(head) > 9 else head
+    return any(n and len(n) >= 3 and n in iv for n in names) or any(_close(head, n) for n in names if " " not in n)
+
+
+def _transcript_dir(project):
+    """<root>/<project>; a sandbox copy (its bible `extends` the show) reads the show's transcripts."""
+    d = os.path.join(OUT_ROOT, project)
+    if not os.path.isdir(d):
+        import yaml
+        bp = biblemod.path_for(project)
+        parent = (yaml.safe_load(open(bp)) or {}).get("extends") if os.path.exists(bp) else None
+        if parent and not parent.startswith("_") and os.path.isdir(os.path.join(OUT_ROOT, parent)):
+            d = os.path.join(OUT_ROOT, parent)
+    return d
+
+
+def load_transcripts(project):
+    d = _transcript_dir(project)
+    out = {}
+    for f in sorted(glob.glob(os.path.join(d, "*-transcript.timing.jsonl"))):
+        stem = os.path.basename(f)[: -len("-transcript.timing.jsonl")]
+        segs = [json.loads(l) for l in open(f) if l.strip()]
+        out[stem] = segs
+    return out
+
+
+def search(project, query, who=None, context_s=1.0, window=1, max_bites=40):
+    """window = neighbouring segments joined when testing a match (a thought often spans two segments)."""
+    name = os.path.basename(proj.find_project(project))
+    b = biblemod.load(name)
+    alts = _terms(query)
+    bites = []
+    for iv, segs in load_transcripts(name).items():
+        if not _cast_match(who, iv, b):
+            continue
+        hit_idx = set()
+        for i in range(len(segs)):
+            if is_interviewer(segs[i]["text"]):
+                continue                      # the interviewer echoing the word is not a bite
+            joined = " ".join(s["text"] for s in segs[i:i + 1 + window])
+            if _hit(segs[i]["text"], alts):
+                hit_idx.add(i)
+            elif window and _hit(joined, alts) and not any(_hit(s["text"], alts) for s in segs[i + 1:i + 1 + window]):
+                # only when the terms are SPLIT across segments (none matches alone)
+                hit_idx.update(range(i, min(len(segs), i + 1 + window)))
+        # 1. merge real hits only (gap <= 2 s), as index ranges
+        runs = []
+        for i in sorted(hit_idx):
+            if runs and segs[i]["t_start"] - segs[runs[-1][1]]["t_end"] <= 2.0:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i])
+        # 2. each bite starts where its sentence starts and ends where it ends: at most ONE segment either side,
+        #    never chaining into another bite (2026-11-06 answer key: the editor's Bend in-point is the setup line;
+        #    the 'mute' punchline sits in the next segment). End-of-sentence = . ? ! (unpunctuated transcripts
+        #    therefore always take the neighbour, which is why it is capped at one).
+        open_end = lambda t: not re.search(r"[.?!]['\"]?$", t.strip())
+        for k, (lo, hi) in enumerate(runs):
+            prev_hi = runs[k - 1][1] if k else -1
+            nxt_lo = runs[k + 1][0] if k + 1 < len(runs) else len(segs)
+            pt = segs[lo - 1]["text"] if lo else ""
+            if (lo - 1 > prev_hi and segs[lo]["t_start"] - segs[lo - 1]["t_end"] < 1.0 and open_end(pt)
+                    and not is_interviewer(pt) and not _ACK.search(pt)):
+                lo -= 1
+            if (hi + 1 < nxt_lo and segs[hi + 1]["t_start"] - segs[hi]["t_end"] < 1.0 and open_end(segs[hi]["text"])
+                    and not is_interviewer(segs[hi + 1]["text"])):
+                hi += 1
+            bites.append({"interview": iv, "t_start": segs[lo]["t_start"], "t_end": segs[hi]["t_end"],
+                          "text": " ".join(x["text"] for x in segs[lo:hi + 1])})
+    for x in bites:
+        x["in_s"] = max(0.0, x["t_start"] - context_s)
+        x["out_s"] = x["t_end"] + context_s
+        x["tc"] = _hms(x["t_start"])
+    kept = rank(bites, alts, max_bites)
+    kept.sort(key=lambda x: (x["interview"], x["t_start"]))
+    return {"project": name, "query": query, "who": who, "bites": kept, "total": len(bites),
+            "ranked": len(bites) > max_bites, "interviews_searched": len(load_transcripts(name))}
+
+
+def _score(text, alts):
+    """(distinct alternatives matched, total term hits): a bite that says more of what was asked ranks first."""
+    t = text.lower()
+    n_alt = sum(all(re.search(r"\b" + re.escape(term), t) for term in terms) for terms in alts)
+    n_hit = sum(len(re.findall(r"\b" + re.escape(term), t)) for terms in alts for term in terms)
+    return n_alt, n_hit
+
+
+def rank(bites, alts, max_bites):
+    """Too many bites for an editor: keep the best `max_bites`, best first, then spread across the cast
+    (round-robin by interview within a score tier). Before 2026-11-07 the list was cut in alphabetical
+    interview order, which silently dropped whoever sorts last (Lorna, Lena)."""
+    if len(bites) <= max_bites:
+        return list(bites)
+    for b in bites:
+        b["score"] = _score(b["text"], alts)
+    out = []
+    for tier in sorted({b["score"] for b in bites}, reverse=True):
+        by_iv = {}
+        for b in sorted((b for b in bites if b["score"] == tier), key=lambda x: x["t_start"]):
+            by_iv.setdefault(b["interview"], []).append(b)
+        queues = [by_iv[k] for k in sorted(by_iv)]
+        while queues and len(out) < max_bites:
+            for q in list(queues):
+                if len(out) >= max_bites:
+                    break
+                out.append(q.pop(0))
+                if not q:
+                    queues.remove(q)
+        if len(out) >= max_bites:
+            break
+    return out
+
+
+def _hms(s):
+    s = int(s)
+    return f"{s // 3600:02d}:{(s // 60) % 60:02d}:{s % 60:02d}"
+
+
+def _rate(er):
+    try:
+        return float(er)
+    except (TypeError, ValueError):
+        return 25.0
+
+
+def plan(project, query, who=None, context_s=1.0, max_bites=40):
+    res = search(project, query, who, context_s, max_bites=max_bites)
+    name = res["project"]
+    cfg = _config(name)
+    r = tools.read_bin(name, cfg["bin"], kinds=["clip"], with_media=False, limit=10000)
+    gens = {}
+    for it in r.get("items", []):
+        gens.setdefault(base_name(it["name"], cfg["generation_suffixes"]), []).append(it)
+    jobs, skipped = [], []
+    for bt in res["bites"]:
+        g = gens.get(bt["interview"], [])
+        master = next((x for x in g if x["name"] == bt["interview"]), None)
+        full = lambda x: master is None or abs(x["length"] / _rate(x["edit_rate"]) - master["length"] / _rate(master["edit_rate"])) < 1.5
+        newg = [x for x in g if x["name"] != bt["interview"] and full(x)]
+        clip = (sorted(newg, key=lambda x: x["name"])[-1] if newg else master)
+        if not clip:
+            skipped.append({**bt, "why": "interview clip not in the bin"}); continue
+        rate = _rate(clip["edit_rate"])
+        head, end = int(bt["in_s"] * rate), min(int(bt["out_s"] * rate), int(clip["length"]) - 1)
+        who_s = (who or bt["interview"].split("_")[0]).upper()
+        words = " ".join(bt["text"].split()[:6])
+        jobs.append({**bt, "clip": clip["name"], "mob_id": clip["mob_id"], "edit_rate": rate, "head_frame": head,
+                     "end_frame": end, "name": f"{who_s} | {words} | {bt['tc']}"[:120]})
+    stamp = dt.date.fromtimestamp(paths.now()).strftime("%y%m%d")
+    return {**{k: res[k] for k in ("project", "query", "who", "total", "interviews_searched")},
+            "jobs": jobs, "skipped": skipped, "interviews_bin": r.get("path") or cfg["bin"], "dest_bin": f"BR PULLS {stamp}"}
+
+
+def apply(p):
+    from .mcapi import MCAPI
+    from .guard import check_write, WriteRefused
+    from . import writer
+    from .mobid import api_id
+    t0 = time.time()
+    c = MCAPI(timeout=15.0)
+    try:
+        proj_path = check_write(c)
+    except WriteRefused as e:
+        return {"ok": False, "refused": str(e)}
+    if os.path.basename(os.path.normpath(proj_path)) != p["project"]:
+        return {"ok": False, "refused": f"open project is not {p['project']!r}"}
+    rec = {"made": [], "failed": []}
+    with writer.job("pull", p["project"]) as j:
+        hits = glob.glob(os.path.join(proj_path, "**", p["dest_bin"] + ".avb"), recursive=True)
+        if not hits:
+            c.call("CreateBin", {"folder_path": "", "bin_name": p["dest_bin"], "option": "FloatBin"}); time.sleep(2.0)
+            hits = glob.glob(os.path.join(proj_path, "**", p["dest_bin"] + ".avb"), recursive=True)
+        dest = hits[0]
+        wins = {w.get("name") for w in c.call("GetListOfWindows", {}).get("body", {}).get("windows", [])}
+        if p["dest_bin"] not in wins:
+            c.call("OpenBin", {"bin_path": dest, "read_only": False}); time.sleep(2.0)
+        src = proj.resolve_bin(proj_path, p["interviews_bin"])
+        src_open = os.path.splitext(os.path.basename(src))[0] in wins
+        if not src_open:
+            c.call("OpenBin", {"bin_path": src, "read_only": True}); time.sleep(2.0)
+        have = {i.get("mob_name") for i in c.stream("GetListOfBinItems", {"bin_path": dest, "bin_flags": ["subclips"]})}
+        try:
+            for k, job in enumerate(p["jobs"], 1):
+                j.step(f"subclip {k}/{len(p['jobs'])}")
+                if job["name"] in have:
+                    rec["made"].append({"name": job["name"], "reused": True}); continue
+                body = {"destination_bin_path": dest, "mob_id": api_id(job["mob_id"]), "use_clip_bounds": False,
+                        "use_marks_bounds": False, "head_frame": job["head_frame"], "end_frame": job["end_frame"],
+                        "retain_marks": False, "retain_markers": False, "create_new_sequence": False,
+                        "enabled_tracks_only": False, "clip_name": job["name"]}
+                try:
+                    r = c.call("CreateSubClip", body).get("body", {})
+                    if not r.get("mob_id"):
+                        raise RuntimeError("no mob id returned")
+                    rec["made"].append({"name": job["name"], "mob_id": r["mob_id"]})
+                except Exception as e:
+                    rec["failed"].append({"name": job["name"], "error": f"{type(e).__name__}: {str(e)[:160]}"})
+                time.sleep(0.4)
+        finally:
+            if not src_open:
+                c.call("CloseBin", {"bin_path": src})
+            c.call("CloseBin", {"bin_path": dest}); time.sleep(2.0)
+        from . import binread
+        names = {i.name for i in binread.read_bin(dest, with_media=False).items}
+        rec["verified_in_bin"] = sum(1 for m in rec["made"] if m["name"] in names)
+        rec["dest_path"] = dest
+    rec["ok"] = not rec["failed"] and rec["verified_in_bin"] == len(p["jobs"])
+    rec["seconds"] = round(time.time() - t0, 1)
+    store.log_run(store.connect(), "pull", p["project"], t0, rec["ok"],
+                  f"{rec['verified_in_bin']}/{len(p['jobs'])} bites in {p['dest_bin']} for {p['query']!r}", rec)
+    return rec
+
+
+def pull(project, query, who=None, context_s=1.0, max_bites=40, apply_=False):
+    p = plan(project, query, who, context_s, max_bites)
+    out = {**p, "jobs": [{k: j[k] for k in ("name", "interview", "clip", "tc", "text", "head_frame", "end_frame")}
+                         for j in p["jobs"]]}
+    if apply_:
+        out["applied"] = apply(p)
+    return out
