@@ -10,8 +10,15 @@ from mcp.server.mcpserver import MCPServer
 
 from . import tools
 
+try:
+    from importlib.metadata import version as _version
+    __version__ = _version("binrunner")
+except Exception:
+    __version__ = "0.1.0"
+
 mcp = MCPServer(
     name="binrunner",
+    version=__version__,
     instructions=("Binrunner is an assistant editor for Avid Media Composer. Read tools never change a bin. "
                   "Tools with an `apply` flag return a plan unless apply=true; show the plan to the editor "
                   "before applying. Writes happen only in a configured sandbox project. Project and bin names "
