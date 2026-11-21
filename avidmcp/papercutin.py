@@ -248,11 +248,21 @@ def markers(project, run=None, apply=False, keep_open=False, kind="papercut"):
             opened = True
         have = {m.get("comment") for m in got()}
         todo = [m for m in marks if m["comment"] not in have]
+        info = lambda m: {"name": "Binrunner", "user": "Binrunner", "track_label": {"type": "TRACKTYPE_PICTURE", "number": 1},
+                          "offset": m["frame"], "length": 1, "comment": m["comment"], "color": m["color"]}
+        failed = []
         for k in range(0, len(todo), 20):
-            c.call("AddMarkers", {"mob_id": mob, "info": [
-                {"name": "Binrunner", "user": "Binrunner", "track_label": {"type": "TRACKTYPE_PICTURE", "number": 1},
-                 "offset": m["frame"], "length": 1, "comment": m["comment"], "color": m["color"]} for m in todo[k:k + 20]]})
+            try:
+                c.call("AddMarkers", {"mob_id": mob, "info": [info(m) for m in todo[k:k + 20]]})
+            except Exception:                                 # one bad marker must not lose the batch: add them singly
+                for m in todo[k:k + 20]:
+                    try:
+                        c.call("AddMarkers", {"mob_id": mob, "info": [info(m)]})
+                    except Exception as e:
+                        failed.append({"comment": m["comment"][:40], "error": f"{type(e).__name__}: {str(e)[:80]}"})
             time.sleep(1.0)
+        if failed:
+            out["failed"] = failed[:20]
         mine = {(int(m.get("offset", -1)), m.get("comment")) for m in got()}
         out.update(added=len(todo), missing=len({(m["frame"], m["comment"]) for m in marks} - mine))
         if opened and not keep_open:

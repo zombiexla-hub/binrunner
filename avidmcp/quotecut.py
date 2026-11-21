@@ -9,15 +9,17 @@ Per bite:
              interview whose good matches agree on an offset lends that offset to its weak matches.
   2. fine    whisper.cpp with DTW word times over a window around each end. The frame comes from the measured
              pauses in the source audio (DTW alone is only good to about +/-0.2 s).
-  3. out     audible end of the last quoted word + air, capped INSIDE the pause that follows (max 0.48 s);
-             with no pause, 2 frames past the level dip between the two words. Never into the next word.
+  3. out     audible end of the last quoted word + air, capped INSIDE the pause that follows (max 0.48 s).
+             With no pause: one frame past the level dip between the two words. That join is only good to
+             about +/-2 frames (neither the level nor whisper resolves it finer), so it gets its own marker.
   4. in      the paper cut's own in is kept when it gives at most `max_lead` s of lead-in AND sits in a pause
              (a lead-in that starts clean). Otherwise the bite starts at the head of the silence right before
              its first quoted word (at most `max_lead` s of air; no words from before the quote).
   5. gate    re-listen, both ends: the last 5 s before the out are transcribed again and must END on the last
              quoted word (more words follow -> the out steps back 2 frames and is checked again); the first
              4 s after the in must BEGIN on the first quoted word (other words first -> the in steps later).
-  6. marker  one "cut in here" marker per bite, on its first quoted word.
+  6. marker  one Blue "cut in here" marker per bite, on its first quoted word; one White marker on the last
+             frame of each ending that has no pause after it (trim by ear).
 
 A plan row: {"interview", "quote", "quote_end", "in_s", "out_s", "speaker"}; in_s/out_s are optional hints.
 Nothing here touches Avid or a bin: the result is a frame plan for papercut.build plus a report.
@@ -32,7 +34,7 @@ MAX_LEAD = 2.0          # seconds of lead-in a bite may carry before its first q
 AIR_MAX = 0.48          # most air left after the last quoted word
 CLEAN_PAUSE = 0.15      # a pause at least this long counts as a clean place to start a lead-in
 TIGHT_IN = 0.16         # a tight in sits this far before the first quoted word (inside the pause)
-JOIN_MAX = 3            # frames an ending with no pause after it may run past the last clean frame
+JOIN_AIR = 0.04         # an ending with no pause after it is cut this far past the level dip (1 frame at 25)
 N_WORDS = 7             # words of the quote used to find each end
 
 
@@ -209,14 +211,14 @@ def _dip(db, t, before=0.20, after=0.08):
 
 def place_out(ws, db, e):
     """(audible end of word e, pause after it, out), window seconds. Out = end + air that stays inside the
-    pause; with no pause, 2 frames past the level dip between the two words. Never into the next word."""
+    pause; with no pause, one frame past the level dip between the two words (a join: good to about +/-2 frames)."""
     end, pz = oc.audible_ends(ws, _pauses(db), len(db) * oc.HOP)[e]
     if pz:
         return end, round(pz[1] - pz[0], 2), end + min(AIR_MAX, max(0.04, (pz[1] - pz[0]) - 0.04))
     sm = np.convolve(db, np.ones(5) / 5, mode="same")
     i0, i1 = max(0, int((end - 0.15) / oc.HOP)), min(len(sm), int((end + 0.15) / oc.HOP) + 1)
     dip = (i0 + int(np.argmin(sm[i0:i1]))) * oc.HOP + oc.HOP if i1 > i0 else end
-    return dip, 0.0, dip + 0.08
+    return dip, 0.0, dip + JOIN_AIR
 
 
 def head_onset(ws, db, si):
@@ -256,32 +258,34 @@ def place_in(onset, fine, hint, max_lead=MAX_LEAD, db=None):
     return max(0.0, t), "starts right on the first quoted word (no silence before it)", False
 
 
-def gate_state(heard, want):
-    """'ok' = ends on the wanted word; 'extra' = the wanted word is there but more follows; else 'missing'."""
+def gate_state(heard, want, tolerate=0):
+    """'ok' = ends on the wanted word; 'extra' = the wanted word is there but more follows; else 'missing'.
+    `tolerate` = how many words after it still count as ok (whisper names the next word from its first sliver
+    when two words run together, so a join is allowed one)."""
     if not heard or not want:
         return "missing"
     if _sim(heard[-1], want[-1]) >= 0.75:
         return "ok"
     for back in (2, 3, 4):
         if len(heard) >= back and _sim(heard[-back], want[-1]) >= 0.75:
-            return "extra"
+            return "ok" if back - 1 <= tolerate else "extra"
     return "missing"
 
 
-def relisten(hear, out_f, want, fps=25.0, step=2, max_back=8, max_fwd=4):
+def relisten(hear, out_f, want, fps=25.0, step=2, max_back=8, max_fwd=4, tolerate=0):
     """Re-listen gate. hear(t) -> normalised words of the 5 s that end at t seconds.
     Returns (out_f, 'ok' | 'unverified:<first state>', shift in frames, last words heard)."""
     h = hear(out_f / fps)
-    st = first = gate_state(h, want)
+    st = first = gate_state(h, want, tolerate)
     shift = 0
     while st == "extra" and shift > -max_back * step:
         shift -= step
         h = hear((out_f + shift) / fps)
-        st = gate_state(h, want)
+        st = gate_state(h, want, tolerate)
     if first == "missing":
         for k in range(1, max_fwd + 1):
             h2 = hear((out_f + k * step) / fps)
-            s2 = gate_state(h2, want)
+            s2 = gate_state(h2, want, tolerate)
             if s2 == "ok":
                 shift, st, h = k * step, "ok", h2
                 break
@@ -290,20 +294,6 @@ def relisten(hear, out_f, want, fps=25.0, step=2, max_back=8, max_fwd=4):
     if st != "ok":                      # never trim on an unconfirmed guess: the out stays, the bite is flagged
         shift = 0
     return out_f + shift, ("ok" if st == "ok" else "unverified:" + first), shift, " ".join(h[-6:])
-
-
-def late_edge(hear, out_f, want, fps=25.0, step=2, max_fwd=10, past=2, room=6):
-    """For an ending with NO pause after it. whisper names the next word from its first sliver, so the gate
-    alone leaves such an ending tight, sometimes clipped. Walk later while the ending still reads clean and end
-    `past` frames after the last clean frame: the last quoted word is whole; a sliver of the next word may be in,
-    never the word. Nothing new within max_fwd frames = there is room after all: add `room` frames of air.
-    `out_f` must already pass the gate. Returns (out_f, frames added)."""
-    last = out_f
-    for k in range(step, max_fwd + 1, step):
-        if gate_state(hear((out_f + k) / fps), want) != "ok":
-            return last + past, last + past - out_f
-        last = out_f + k
-    return out_f + room, room
 
 
 def start_index(heard, want):
@@ -561,15 +551,13 @@ def _bite(n, r, co, mm, L, fps, max_lead):
         return row
     if tail_ok and out_f > in_f:
         want = [x for x in (norm(t) for t in r["quote_end"].split()) if x]
-        out_f, st, shift, heard = relisten(lambda t: L.hear(media, t), out_f, want, fps)
-        row.update(verify=st, verify_shift_f=shift, verify_heard=heard)
+        join = row.get("pause_after") == 0.0                  # the next word follows with no pause
+        out_f, st, shift, heard = relisten(lambda t: L.hear(media, t), out_f, want, fps, tolerate=1 if join else 0)
+        row.update(verify=st, verify_shift_f=shift, verify_heard=heard, tight_join=join)
         if st != "ok":
             flags.append("ending not confirmed by the re-listen: needs a listen")
-        elif row.get("pause_after") == 0.0:                   # the next word follows with no pause: do not cut tight
-            edge, added = late_edge(lambda t: L.hear(media, t), out_f, want, fps)
-            added = min(added, JOIN_MAX)                      # the ear catches the next word before whisper does: stay close
-            out_f += added
-            row["out_note"] = "no pause after the last word: ends %d frames past the gate's cut so the word is whole" % added
+        elif join:
+            row["out_note"] = "no pause after the last word: cut at the level dip, good to about 2 frames; trim by ear"
     else:
         row["verify"] = "not run"
     if out_f - in_f < int(fps):
@@ -613,10 +601,14 @@ def cut_points(rows, media_map, transcripts=None, fps=25.0, listener=None, max_l
             mf = pos + d["onset_f"] - d["in_f"]
             markers.append({"frame": mf, "color": "Blue",
                             "comment": f"[BR IN {d['bite']:03d}] {(r.get('speaker') or '').title()}: {d['want_head']}"[:120]})
+        if d.get("tight_join"):                               # a second marker where the editor's ear is needed
+            markers.append({"frame": pos + ln - 1, "color": "White",
+                            "comment": f"[BR OUT {d['bite']:03d}] no pause after the last word: trim by ear"})
         d.update(rec_in=pos, marker_frame=mf, lead_s=None if d["onset_f"] is None else round((d["onset_f"] - d["in_f"]) / fps, 2))
         pos += ln
     ok = [d for d in done if not d.get("problem")]
     summary = {"bites": len(rows), "placed": len(plan), "frames": pos, "problems": len(problems), "markers": len(markers),
+               "endings_with_no_pause": [d["bite"] for d in ok if d.get("tight_join")],
                "ins_kept_from_paper_cut": sum(1 for d in ok if d.get("in_kept")),
                "ins_tight_to_quote": sum(1 for d in ok if d.get("in_kept") is False),
                "ins_moved_by_gate": sum(1 for d in ok if d.get("verify_in_shift_f")),

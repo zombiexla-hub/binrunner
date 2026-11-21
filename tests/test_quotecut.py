@@ -102,7 +102,7 @@ def test_out_gets_air_but_stays_inside_the_pause():
 def test_out_with_no_pause_never_reaches_into_the_next_word():
     ws = _w((3.0, "that's"), (3.5, "it"), (3.9, "and"))
     end, pause, out = qc.place_out(ws, _db([]), 1)
-    assert pause == 0.0 and out <= 3.5 + 0.24
+    assert pause == 0.0 and out <= 3.5 + 0.20
 
 
 # ───────── in ─────────
@@ -196,14 +196,22 @@ def test_start_gate_never_moves_on_an_unconfirmed_guess():
     assert (out, shift) == (100, 0) and st.startswith("unverified")
 
 
-def test_ending_with_no_pause_runs_two_frames_past_the_last_clean_frame():
-    clean, more = ["change", "tomorrow"], ["change", "tomorrow", "i"]
-    h = _hear({102: clean, 104: clean, 106: more})
-    assert qc.late_edge(h, 100, ["change", "tomorrow"], FPS) == (106, 6)             # clean to 104, +2
-    h = _hear({102: more})
-    assert qc.late_edge(h, 100, ["change", "tomorrow"], FPS) == (102, 2)             # the gate's cut was the last clean frame
-    h = _hear({f: clean for f in (102, 104, 106, 108, 110)})
-    assert qc.late_edge(h, 100, ["change", "tomorrow"], FPS) == (106, 6)             # nothing follows for 10 frames: air
+def test_gate_allows_one_sliver_word_at_a_join_but_not_two():
+    h = _hear({100: ["change", "tomorrow", "i"]})
+    assert qc.relisten(h, 100, ["change", "tomorrow"], FPS, tolerate=1)[:3] == (100, "ok", 0)
+    h = _hear({100: ["change", "tomorrow", "i", "could"], 98: ["change", "tomorrow", "i"]})
+    assert qc.relisten(h, 100, ["change", "tomorrow"], FPS, tolerate=1)[:3] == (98, "ok", -2)
+
+
+def test_run_marks_an_ending_that_has_no_pause_after_it(tmp_path):
+    media = tmp_path / "ann.wav"
+    media.write_bytes(b"x")
+    rows = [{"interview": "Ann", "quote": "I love this city so much.", "quote_end": "I love this city so much.", "in_s": 12.32, "out_s": 15.0}]
+    L = FakeListener(quiet=[(12.0, 12.6), (17.3, 19.0)])              # no pause between "much." and "And"
+    res = qc.cut_points(rows, {"Ann": {"media": str(media), "dur": 20.0}}, {"Ann": SEGS}, FPS, L)
+    d = res["report"][0]
+    assert d["tight_join"] and res["summary"]["endings_with_no_pause"] == [1] and d["out_f"] <= 15.3 * FPS
+    assert res["markers"][-1] == {"frame": d["out_f"] - d["in_f"] - 1, "color": "White", "comment": "[BR OUT 001] no pause after the last word: trim by ear"}
 
 
 def test_head_falls_back_to_the_start_of_the_spoken_sentence():
