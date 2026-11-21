@@ -58,7 +58,8 @@ Then ask: *"Run the dailies report on MyShow."*
 | `network` | network mounts | Linked media here is flagged as a crash risk (exports die when a share drops). |
 | `project_roots` | `~/Documents/Avid Projects` | Where Avid projects live. |
 | `transcripts` | `~/Movies/Binrunner Transcripts` | `<project>/<Interview>-transcript.timing.jsonl` files. |
-| `whisper_cli`, `whisper_model` | `whisper-cli`, none | Engine for `transcribe`. |
+| `whisper_cli`, `whisper_model` | `whisper-cli`, none | Engine for `transcribe` and `paper_cut_in`. |
+| `stringout_template_bin`, `stringout_template` | none, `STRINGOUT_TEMPLATE` | An Avid-made sequence (V1, A1, A2) that `paper_cut_in` copies the sequence format from. Without a bin path it is looked up in the interviews bin. |
 | `outputs` | `~/Movies/Binrunner Outputs` | Where exports land. |
 | `protoset` | `~/.binrunner/mcapi/mcapi.protoset` | API schema written by `binrunner-setup`. |
 
@@ -96,6 +97,8 @@ review) and **BR Master** (your delivery codec, no burn).
 | `bible_keep` | Proposes bible edits where the project drifted (never applied). |
 | `music_registry` | What each music file is; the cue sheet's source of truth. |
 | `bite_ledger` | Every interview bite a cut uses, where else it has been used, and its words. |
+| `paper_cut_in` | A paper cut (interview + quote per bite) becomes a string-out in a new bin. In and out are placed from the quoted words in the source audio, each start and ending is confirmed by a re-listen, and every bite gets a cut-in marker. |
+| `stringout` | Topic string-out: every bite where the cast talks about a subject, found in the transcripts and cut clean from the words, as one sequence in a new bin. |
 | `sandbox_drift` | Does the sandbox still hold the real project's cuts? |
 | `bible_show` | Show the project's bible. |
 

@@ -11,7 +11,7 @@ only the mobs it references. Rules (avid-mcp-ae spikes/p1_papercut/RESULTS.md):
 A plan row: {"interview": name, "in_f": frame, "len": frames, "label": text} (frames at the sequence rate).
 """
 from __future__ import annotations
-import datetime, os
+import contextlib, datetime, os
 import avb
 from avb.file import AVBFile
 from avb.mobid import MobID
@@ -129,21 +129,23 @@ def _first_clip(m, kind):
     return None
 
 
-def build(source_bin, plan, out_path, name, template="INTERVIEWS_STRINGOUT"):
+def build(source_bin, plan, out_path, name, template="INTERVIEWS_STRINGOUT", template_bin=None):
     """Write `out_path` (a NEW bin; refuses to overwrite) with sequence `name` built from `plan`.
-    `source_bin` (never written) must hold the interview masters and an Avid-made template sequence."""
+    `source_bin` (never written) holds the interview masters. The Avid-made template sequence (format
+    attributes are copied from it) is looked up in `template_bin` when given, else in `source_bin`."""
     if os.path.exists(out_path):
         raise FileExistsError(out_path)
     now = datetime.datetime.now().replace(microsecond=0)
-    with avb.open(source_bin) as f:
+    with avb.open(source_bin) as f, (avb.open(template_bin) if template_bin else contextlib.nullcontext()) as tf:
         items = list(f.content.items)
+        t_items = list(tf.content.items) if tf is not None else items
         rows, problems = resolve(items, plan)
         if problems:
             return {"ok": False, "problems": problems, "resolved": len(rows), "rows": len(plan)}
         mobs = {str(i.mob.mob_id): i.mob for i in items}
-        tm = next((i.mob for i in items if i.mob.name == template and i.mob.mob_type == "CompositionMob"), None)
+        tm = next((i.mob for i in t_items if i.mob.name == template and i.mob.mob_type == "CompositionMob"), None)
         if tm is None:
-            return {"ok": False, "problems": [{"problem": f"template sequence {template!r} not in {os.path.basename(source_bin)}"}]}
+            return {"ok": False, "problems": [{"problem": f"template sequence {template!r} not in {os.path.basename(template_bin or source_bin)}"}]}
         g = AVBFile()
         gb = _keep(g.content)
         # hidden copies of every mob the plan reaches, once each

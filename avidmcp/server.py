@@ -322,6 +322,34 @@ def music_registry(action: str = "list", project: str | None = None, sequence: s
     return run(action, project=project, sequence=sequence, file=file, files=files, **f)
 
 
+@mcp.tool(description="Paper cut in: a paper cut (per bite: interview + the QUOTE; timecodes are only hints) becomes a "
+                      "string-out. stage='plan' listens to the source audio (whisper.cpp) and places every in and out from "
+                      "the quoted words: out = last quoted word + air, never into the next word; in = the paper cut's own start "
+                      "when it is at most 2 s before the quote and on a pause, else the silence right before the first "
+                      "quoted word (max 2 s of air, no earlier words). Both ends are confirmed by a re-listen; what "
+                      "cannot be confirmed is flagged. Writes a report; touches no project. stage='build' (apply=true, Avid "
+                      "closed) writes the string-out as a new bin '_BINRUNNER/BR PAPERCUT <date>' in the sandbox project. "
+                      "stage='markers' (apply=true, sandbox open in Avid) puts a Blue cut-in marker on each bite's first "
+                      "quoted word. plan_file: .json list of {interview, quote, [quote_end], [in], [out], [speaker]}.")
+def paper_cut_in(project: str, plan_file: str | None = None, stage: str = "plan", apply: bool = False,
+                 name: str = "PAPERCUT", run: str | None = None, source_bin: str | None = None,
+                 tsv: str | None = None, max_lead: float = 2.0) -> dict:
+    from .papercutin import paper_cut_in as go
+    return go(project, plan_file, stage, apply, name, run, source_bin, tsv, max_lead)
+
+
+@mcp.tool(description="Topic string-out: every bite where the cast talks about a subject, as one sequence. Searches the "
+                      "interview transcripts like `pull` (query: words, 'a b' = both, 'a | b' = either; who = a cast "
+                      "member), then cuts each bite clean from its words like paper_cut_in (in on the first word, out "
+                      "after the last, both re-listened) and marks each cut-in. stage='plan' writes a report only; "
+                      "stage='build' (apply=true, Avid closed) writes a new bin '_BINRUNNER/BR STRINGOUT <date>' in the "
+                      "sandbox; stage='markers' (apply=true, sandbox open in Avid) adds the cut-in markers.")
+def stringout(project: str, query: str, who: str | None = None, stage: str = "plan", apply: bool = False,
+              name: str | None = None, max_bites: int = 40, run: str | None = None) -> dict:
+    from .papercutin import stringout as go
+    return go(project, query, who, stage, apply, name, max_bites, run)
+
+
 @mcp.tool(description="Bite ledger (Phase 4, read-only): every interview bite a cut uses, in record order: who, interview "
                       "time (consolidated pieces map back to the full interview), transcript text, how many clips make up "
                       "the bite, repeats inside the cut, and which other cuts in the project carry the same bite (Binrunner "
