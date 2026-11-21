@@ -196,6 +196,22 @@ def test_start_gate_never_moves_on_an_unconfirmed_guess():
     assert (out, shift) == (100, 0) and st.startswith("unverified")
 
 
+def test_ending_with_no_pause_runs_two_frames_past_the_last_clean_frame():
+    clean, more = ["change", "tomorrow"], ["change", "tomorrow", "i"]
+    h = _hear({102: clean, 104: clean, 106: more})
+    assert qc.late_edge(h, 100, ["change", "tomorrow"], FPS) == (106, 6)             # clean to 104, +2
+    h = _hear({102: more})
+    assert qc.late_edge(h, 100, ["change", "tomorrow"], FPS) == (102, 2)             # the gate's cut was the last clean frame
+    h = _hear({f: clean for f in (102, 104, 106, 108, 110)})
+    assert qc.late_edge(h, 100, ["change", "tomorrow"], FPS) == (106, 6)             # nothing follows for 10 frames: air
+
+
+def test_head_falls_back_to_the_start_of_the_spoken_sentence():
+    ws = _w((1.0, "healing,"), (1.4, "so"), (1.6, "it's"), (1.8, "a"), (2.2, "part"), (2.4, "of"), (2.6, "my"), (2.9, "healing"), (3.3, "journey."))
+    sc, si, how = qc.find_head("Honestly this whole showroom is part of my healing journey.", ws, 2.0)
+    assert si == 1 and how.startswith("start of the spoken sentence")              # after the comma, not on "part"
+
+
 # ───────── the run ─────────
 
 def _run(rows, tmp_path, **kw):

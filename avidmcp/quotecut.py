@@ -32,6 +32,7 @@ MAX_LEAD = 2.0          # seconds of lead-in a bite may carry before its first q
 AIR_MAX = 0.48          # most air left after the last quoted word
 CLEAN_PAUSE = 0.15      # a pause at least this long counts as a clean place to start a lead-in
 TIGHT_IN = 0.16         # a tight in sits this far before the first quoted word (inside the pause)
+JOIN_MAX = 3            # frames an ending with no pause after it may run past the last clean frame
 N_WORDS = 7             # words of the quote used to find each end
 
 
@@ -182,7 +183,12 @@ def find_head(quote, ws, rel, trusted=False):
     if s2 is not None and (sc2 >= 0.6 or (trusted and sc2 >= 0.5 and near(s2))):
         w0 = norm(quote.split()[0])
         back = [k for k in range(max(0, s2 - 10), s2) if _sim(w0, norm(ws[k]["text"])) >= 0.75]
-        return sc2, (back[-1] if back else s2), "first words (after extra spoken words)"
+        if back:
+            return sc2, back[-1], "first words (after extra spoken words)"
+        for k in range(s2 - 1, max(-1, s2 - 7), -1):          # the first words are said differently: back to the clause start
+            if ws[k]["text"].rstrip("\"'”’)").endswith((",", ".", "?", "!", ";", ":")):
+                return sc2, k + 1, "start of the spoken sentence (its first words differ from the paper cut)"
+        return sc2, s2, "first words (after extra spoken words)"
     if trusted and si is not None and sc >= 0.5 and near(si):
         return sc, si, "first words (loose)"
     return max(sc, sc2), None, ""
@@ -284,6 +290,20 @@ def relisten(hear, out_f, want, fps=25.0, step=2, max_back=8, max_fwd=4):
     if st != "ok":                      # never trim on an unconfirmed guess: the out stays, the bite is flagged
         shift = 0
     return out_f + shift, ("ok" if st == "ok" else "unverified:" + first), shift, " ".join(h[-6:])
+
+
+def late_edge(hear, out_f, want, fps=25.0, step=2, max_fwd=10, past=2, room=6):
+    """For an ending with NO pause after it. whisper names the next word from its first sliver, so the gate
+    alone leaves such an ending tight, sometimes clipped. Walk later while the ending still reads clean and end
+    `past` frames after the last clean frame: the last quoted word is whole; a sliver of the next word may be in,
+    never the word. Nothing new within max_fwd frames = there is room after all: add `room` frames of air.
+    `out_f` must already pass the gate. Returns (out_f, frames added)."""
+    last = out_f
+    for k in range(step, max_fwd + 1, step):
+        if gate_state(hear((out_f + k) / fps), want) != "ok":
+            return last + past, last + past - out_f
+        last = out_f + k
+    return out_f + room, room
 
 
 def start_index(heard, want):
@@ -502,7 +522,10 @@ def _bite(n, r, co, mm, L, fps, max_lead):
                        before_head=" ".join(w["text"] for w in ws[max(0, si - 8):si]))
             if sc < 0.75:
                 flags.append(f"loose match on the first words ({sc:.2f})")
-            if not in_kept:                                   # start gate: the bite must begin on its first quoted word
+            if how.startswith("start of the spoken sentence"):
+                flags.append("first words differ from the paper cut: starts at the head of the spoken sentence, needs a listen")
+                row["verify_in"] = "not run (the spoken start is worded differently)"
+            elif not in_kept:                                 # start gate: the bite must begin on its first quoted word
                 want = [x for x in (norm(w) for w in r["quote"].split()) if x]
                 g_in, st, shift, heard = relisten_in(lambda x: L.hear_start(media, x), in_f, want, fps)
                 row.update(verify_in=st, verify_in_shift_f=shift, verify_in_heard=heard)
@@ -542,6 +565,11 @@ def _bite(n, r, co, mm, L, fps, max_lead):
         row.update(verify=st, verify_shift_f=shift, verify_heard=heard)
         if st != "ok":
             flags.append("ending not confirmed by the re-listen: needs a listen")
+        elif row.get("pause_after") == 0.0:                   # the next word follows with no pause: do not cut tight
+            edge, added = late_edge(lambda t: L.hear(media, t), out_f, want, fps)
+            added = min(added, JOIN_MAX)                      # the ear catches the next word before whisper does: stay close
+            out_f += added
+            row["out_note"] = "no pause after the last word: ends %d frames past the gate's cut so the word is whole" % added
     else:
         row["verify"] = "not run"
     if out_f - in_f < int(fps):
