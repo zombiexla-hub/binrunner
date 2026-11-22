@@ -69,12 +69,16 @@ def _selects_py(path):
 def load_plan(path, fps=25.0, tsv=None):
     """Rows for cut_points from (a) a .json list of {interview, quote, [quote_end], [in], [out], [speaker]}
     (in/out = timecode strings, or in_s/out_s seconds), or (b) a paper cut data .py (see _selects_py) with an
-    optional string-out .tsv beside it (interview, in, out per line: the snapped times actually planned)."""
+    optional string-out .tsv beside it (interview, in, out per line: the snapped times actually planned).
+    A paper cut often rewords the first line. `quote_head` gives the words as spoken, and the bite starts on
+    them: a key on a .json row, or for a .py paper cut a file `as_spoken.json` beside it,
+    {"<bite number>": {"quote_head": "..."}}."""
     if path.lower().endswith(".json"):
         rows = []
         for r in json.load(open(path)):
             t = lambda k: r[k + "_s"] if r.get(k + "_s") is not None else (tc_s(r[k], fps) if r.get(k) else None)
-            rows.append({"interview": r["interview"], "quote": r["quote"], "quote_end": r.get("quote_end") or r["quote"],
+            rows.append({"interview": r["interview"], "quote": r.get("quote_head") or r["quote"],
+                         "quote_end": r.get("quote_end") or r["quote"],
                          "in_s": t("in"), "out_s": t("out"), "speaker": r.get("speaker", "")})
         return rows
     sel, order = _selects_py(path)
@@ -96,6 +100,12 @@ def load_plan(path, fps=25.0, tsv=None):
         out_s = tc_s(lines[n][2], fps) if lines else tc_s(first["out"], fps)
         rows.append({"interview": clip, "quote": first["quote"], "quote_end": first["quote"], "in_s": in_s,
                      "out_s": out_s, "speaker": first["speaker"]})
+    spoken = os.path.join(os.path.dirname(path), "as_spoken.json")
+    if os.path.exists(spoken):
+        for k, v in json.load(open(spoken)).items():
+            if not (k.isdigit() and 1 <= int(k) <= len(rows)) or not (v.get("quote_head") or "").strip():
+                raise ValueError(f"as_spoken.json: bite {k!r} is not a bite of this paper cut, or has no quote_head")
+            rows[int(k) - 1]["quote"] = v["quote_head"]
     return rows
 
 

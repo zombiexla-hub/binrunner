@@ -72,6 +72,27 @@ def test_load_plan_json_with_timecodes_or_no_times(tmp_path):
     assert rows[0]["in_s"] == 1.0 and rows[0]["out_s"] == 2.48 and rows[1]["in_s"] is None and rows[1]["quote_end"] == "Three four."
 
 
+def test_load_plan_takes_the_first_words_as_spoken(tmp_path):
+    p = tmp_path / "plan.json"
+    p.write_text(json.dumps([{"interview": "A", "quote": "I'm at the lake by myself. He talks.", "quote_head": "So I've got a lake day"}]))
+    r = qc.load_plan(str(p), FPS)[0]
+    assert r["quote"] == "So I've got a lake day" and r["quote_end"] == "I'm at the lake by myself. He talks."   # start as spoken, end on the paper cut's line
+    py = tmp_path / "papercut_data.py"
+    py.write_text('B=[]\ndef add(*a): B.append(a)\n'
+                  'add("ANN","Ann_Interview","00:00:10:00","00:00:20:00",0,"First line here.")\n'
+                  'add("BEA","Bea_Interview","00:01:00:00","00:01:10:00",1,"Bea speaks now.")\n'
+                  'STRINGOUT = [("Ann_Interview","00:00:10:00"), ("Bea_Interview","00:01:00:00")]\n')
+    (tmp_path / "as_spoken.json").write_text(json.dumps({"2": {"quote_head": "Well Bea talks"}}))
+    rows = qc.load_plan(str(py), FPS)
+    assert rows[0]["quote"] == "First line here." and rows[1]["quote"] == "Well Bea talks" and rows[1]["quote_end"] == "Bea speaks now."
+    (tmp_path / "as_spoken.json").write_text(json.dumps({"9": {"quote_head": "no such bite"}}))
+    try:
+        qc.load_plan(str(py), FPS)
+        assert False, "a bite number outside the paper cut must be refused"
+    except ValueError:
+        pass
+
+
 # ───────── matching ─────────
 
 def test_coarse_find_locates_both_ends_of_a_quote():
