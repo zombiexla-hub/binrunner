@@ -350,6 +350,28 @@ def stringout(project: str, query: str, who: str | None = None, stage: str = "pl
     return go(project, query, who, stage, apply, name, max_bites, run)
 
 
+@mcp.tool(description="Speech index (read-only for Avid): makes ALL of a project's footage searchable by what is said, not "
+                      "only the interviews. Every clip with audio (b-roll, social, stock, archive) is grouped by its original "
+                      "source file, so a master, its transcodes and its consolidated pieces count once; the longest playable "
+                      "copy on local disk is transcribed with the `transcribe` engine. Interviews already transcribed are "
+                      "reused. Music and SFX bins are skipped (setting speech_exclude_bins). stage='plan' (default) = what "
+                      "there is, hours, estimate, what has no playable copy; stage='start' runs it in the background "
+                      "(resumable, one file at a time); stage='status' = progress. Never touches a bin or the NAS.")
+def speech_index(project: str, stage: str = "plan", only: str | None = None, limit: int | None = None) -> dict:
+    from .speech import speech_index as run
+    return run(project, stage, only, limit)
+
+
+@mcp.tool(description="Speech search (read-only): find any spoken line in the interviews AND the indexed footage. Query as "
+                      "in `pull`: words that must all appear, \"quoted phrases\", a|b alternatives; who = a cast name/code "
+                      "from the bible; where = all | interviews | footage. Each hit: the clip, its bins, the time into the "
+                      "clip, the line and the lines around it. A line found in two copies of one recording is reported "
+                      "once (also_in). Says how much footage is not indexed yet.")
+def speech_search(project: str, query: str, who: str | None = None, where: str = "all", max_hits: int = 40) -> dict:
+    from .speech import search as run
+    return run(project, query, who, where, max_hits)
+
+
 @mcp.tool(description="Bite ledger (Phase 4, read-only): every interview bite a cut uses, in record order: who, interview "
                       "time (consolidated pieces map back to the full interview), transcript text, how many clips make up "
                       "the bite, repeats inside the cut, and which other cuts in the project carry the same bite (Binrunner "

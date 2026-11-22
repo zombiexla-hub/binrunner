@@ -1,14 +1,14 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
-First public release. 39 MCP tools across four AE roles:
+First public release. 41 MCP tools across four AE roles:
 - **Night AE (read-only):** status, bins, where_is, what_changed, media_check, bin_lint, open_bins, pair_check,
   dailies_report, transcript_tracker, handoff_notes, transcribe.
 - **Day AE:** pull, output (preview with timecode burn-in / master / turnover AAF), version_cut, notes_in,
   group_pair, prep_media, link_media.
 - **Lead AE:** conform_check, cue_sheet, legal_log, act_timing, turnover_sound, turnover_package, bible_keep,
   project_tidy, label_sequences, tidy_exports, online_cleanup, group_angles, music_registry, sandbox_drift.
-- **Associate editor:** bite_ledger, paper_cut_in, stringout.
+- **Associate editor:** bite_ledger, paper_cut_in, stringout, speech_index, speech_search.
 - `binrunner-setup`: extracts the API schema from the user's own Media Composer; writes a read-only starter config.
 - Settings layer: environment, then `~/.binrunner/config.yaml`, then safe defaults (no write sandbox until named;
   network mounts denied).
