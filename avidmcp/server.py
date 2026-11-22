@@ -350,6 +350,17 @@ def stringout(project: str, query: str, who: str | None = None, stage: str = "pl
     return go(project, query, who, stage, apply, name, max_bites, run)
 
 
+@mcp.tool(description="Speaker labels (read-only for Avid): tells the cast member from the interviewer in each interview, "
+                      "so `pull`, `stringout` and `speech_search` drop interviewer lines by VOICE, not by wording. The "
+                      "interviews are calls with both voices on one track: short windows of each transcript segment get a "
+                      "voice embedding (local model, sherpa-onnx; setting speaker_embedding_model) and are split into two "
+                      "voices; the one that talks most is the cast member. stage='plan' (default) | 'start' (background, "
+                      "resumable) | 'status' (per interview: segments per voice, flags when the split is not reliable).")
+def speakers(project: str, stage: str = "plan", only: str | None = None, redo: bool = False) -> dict:
+    from .speakers import speakers as run
+    return run(project, stage, only, redo)
+
+
 @mcp.tool(description="Speech index (read-only for Avid): makes ALL of a project's footage searchable by what is said, not "
                       "only the interviews. Every clip with audio (b-roll, social, stock, archive) is grouped by its original "
                       "source file, so a master, its transcodes and its consolidated pieces count once; the longest playable "

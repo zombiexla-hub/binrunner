@@ -42,6 +42,28 @@ def is_interviewer(text):
     return bool(_INTERVIEWER.search(text or ""))
 
 
+def speaker_labels(project_name, interview, n):
+    """Per-segment voice labels from `speakers` ('cast' | 'iv' | 'mixed' | None), or None when the interview has
+    none that fit its transcript."""
+    try:
+        from . import speakers
+        lab = speakers.labels_for(speakers._show(project_name), interview)
+    except Exception:
+        return None
+    return lab if lab and len(lab) == n else None
+
+
+def is_iv(segs, labels, i):
+    """Is segment i the interviewer? The voice decides when it is labelled; the wording test is the fallback
+    (no labels, a segment too short to tell, or both voices in one segment)."""
+    l = labels[i] if labels else None
+    if l == "iv":
+        return True
+    if l == "cast":
+        return False
+    return is_interviewer(segs[i]["text"])
+
+
 def _hit(text, alts):
     t = text.lower()
     return any(all(re.search(r"\b" + re.escape(term), t) for term in terms) for terms in alts)
@@ -112,8 +134,9 @@ def search(project, query, who=None, context_s=1.0, window=1, max_bites=40):
         if not _cast_match(who, iv, b):
             continue
         hit_idx = set()
+        labels = speaker_labels(name, iv, len(segs))
         for i in range(len(segs)):
-            if is_interviewer(segs[i]["text"]):
+            if is_iv(segs, labels, i):
                 continue                      # the interviewer echoing the word is not a bite
             joined = " ".join(s["text"] for s in segs[i:i + 1 + window])
             if _hit(segs[i]["text"], alts):
@@ -138,10 +161,10 @@ def search(project, query, who=None, context_s=1.0, window=1, max_bites=40):
             nxt_lo = runs[k + 1][0] if k + 1 < len(runs) else len(segs)
             pt = segs[lo - 1]["text"] if lo else ""
             if (lo - 1 > prev_hi and segs[lo]["t_start"] - segs[lo - 1]["t_end"] < 1.0 and open_end(pt)
-                    and not is_interviewer(pt) and not _ACK.search(pt)):
+                    and not is_iv(segs, labels, lo - 1) and not _ACK.search(pt)):
                 lo -= 1
             if (hi + 1 < nxt_lo and segs[hi + 1]["t_start"] - segs[hi]["t_end"] < 1.0 and open_end(segs[hi]["text"])
-                    and not is_interviewer(segs[hi + 1]["text"])):
+                    and not is_iv(segs, labels, hi + 1)):
                 hi += 1
             bites.append({"interview": iv, "t_start": segs[lo]["t_start"], "t_end": segs[hi]["t_end"],
                           "text": " ".join(x["text"] for x in segs[lo:hi + 1])})

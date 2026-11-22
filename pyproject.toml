@@ -17,6 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+speakers = ["sherpa-onnx>=1.10", "soundfile>=0.12"]
 
 [project.urls]
 Source = "https://github.com/zombiexla-hub/binrunner"

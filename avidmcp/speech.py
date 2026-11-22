@@ -326,7 +326,7 @@ def _runs(segs, alts, window=1, skip=None):
     """Index ranges of matching segments; neighbours merge (gap <= 2 s). A match may be split across two segments."""
     hit = set()
     for i, s in enumerate(segs):
-        if skip and skip(s["text"]):
+        if skip and skip(i):
             continue
         if pullmod._hit(s["text"], alts):
             hit.add(i)
@@ -382,7 +382,8 @@ def search(project, query, who=None, where="all", max_hits=40):
             srcs.append(("footage", stem, sorted(r["names"], key=lambda n: (len(n), n))[0], r["bins"], _load(p)))
     hits = []
     for kind, sid, clip, bins, segs in srcs:
-        for lo, hi in _runs(segs, alts, skip=pullmod.is_interviewer if kind == "interview" else None):
+        labels = pullmod.speaker_labels(show, sid, len(segs)) if kind == "interview" else None
+        for lo, hi in _runs(segs, alts, skip=(lambda i, segs=segs, labels=labels: pullmod.is_iv(segs, labels, i)) if kind == "interview" else None):
             text = " ".join(x["text"] for x in segs[lo:hi + 1])
             hits.append({"kind": kind, "clip": clip, "source": sid, "bins": bins[:3], "t_start": segs[lo]["t_start"], "t_end": segs[hi]["t_end"],
                          "at": pullmod._hms(segs[lo]["t_start"]), "text": text,

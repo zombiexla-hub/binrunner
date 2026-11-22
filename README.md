@@ -59,6 +59,7 @@ Then ask: *"Run the dailies report on MyShow."*
 | `project_roots` | `~/Documents/Avid Projects` | Where Avid projects live. |
 | `transcripts` | `~/Movies/Binrunner Transcripts` | `<project>/<Interview>-transcript.timing.jsonl` files. |
 | `speech_index` | `~/.binrunner/speech` | Where `speech_index` keeps footage transcripts and `<show>/index.json`. |
+| `speaker_embedding_model` | `~/.binrunner/models/speaker/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx` | A sherpa-onnx speaker embedding model for `speakers`. |
 | `speech_exclude_bins` | `MUSIC\|SFX\|SOUND ?EFFECTS` | Regex on the bin path: bins `speech_index` leaves out. |
 | `whisper_cli`, `whisper_model` | `whisper-cli`, none | Engine for `transcribe` and `paper_cut_in`. |
 | `stringout_template_bin`, `stringout_template` | none, `STRINGOUT_TEMPLATE` | An Avid-made sequence (V1, A1, A2) that `paper_cut_in` copies the sequence format from. Without a bin path it is looked up in the interviews bin. |
@@ -102,6 +103,7 @@ review) and **BR Master** (your delivery codec, no burn).
 | `paper_cut_in` | A paper cut (interview + quote per bite) becomes a string-out in a new bin. In and out are placed from the quoted words in the source audio, each start and ending is confirmed by a re-listen, and every bite gets a cut-in marker. |
 | `stringout` | Topic string-out: every bite where the cast talks about a subject, found in the transcripts and cut clean from the words, as one sequence in a new bin. |
 | `speech_index` | Makes all footage searchable by what is said: every clip with audio, grouped by its original source file, transcribed in the background. Interviews already transcribed are reused. |
+| `speakers` | Tells the cast member from the interviewer in each interview by voice (local model), so pulls, string-outs and searches drop interviewer lines. Needs `pip install sherpa-onnx soundfile` and a speaker embedding model. |
 | `speech_search` | Find any spoken line in the interviews and the indexed footage: clip, bins, time into the clip, the line and the lines around it. |
 | `sandbox_drift` | Does the sandbox still hold the real project's cuts? |
 | `bible_show` | Show the project's bible. |
