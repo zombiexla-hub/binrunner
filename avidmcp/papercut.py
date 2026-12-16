@@ -15,7 +15,7 @@ import contextlib, datetime, os
 import avb
 from avb.file import AVBFile
 from avb.mobid import MobID
-from . import avb_container, avb_integrity, cutwalk
+from . import avb_container, avb_integrity, cutwalk, seqcheck
 from .mobid import norm_id
 
 _KEEP = []
@@ -232,5 +232,10 @@ def verify(path, seq_id, rows):
                 bad.append(f"{trk} row {r['row']}: got rec {u['rec']} len {u['len']} in {u['src_in']}, want rec {pos} len {r['len']} in {r['in_f']}")
             pos += r["len"]
     out["readback_mismatches"] = bad[:10]
-    out["ok"] = bool(out["container"]) and out["shared_objects"] == 0 and out["lengths_equal"] and not bad
+    rules = seqcheck.check_file(path)                    # Avid's own sequence rules + one holder per object
+    out["avid_rules"] = rules["by_rule"] or "pass"
+    if not rules["ok"]:
+        out["avid_rule_findings"] = rules["findings"][:10]
+    out["ok"] = (bool(out["container"]) and out["shared_objects"] == 0 and out["lengths_equal"] and not bad
+                 and rules["ok"])
     return out

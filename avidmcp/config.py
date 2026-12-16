@@ -7,6 +7,7 @@
         network: [/Volumes/OurNAS]               # linked media here is flagged as risky (default: network mounts)
         transcripts: ~/Movies/Binrunner Transcripts
         transcripts_db: null                     # optional SQLite transcript log
+        confirm_writes: auto                     # auto | always | never: ask the editor before a gated write (confirm.py)
 
 Defaults are chosen so a fresh install can read but never write: no project is a write sandbox until you
 name one.

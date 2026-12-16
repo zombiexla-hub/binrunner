@@ -9,6 +9,8 @@
   speech_search  query words, "quoted phrases", a|b alternatives (as in `pull`) over interviews + footage: where it
                  was said (clip, bins, time into the clip), the line, and the lines around it. The same line found
                  in two copies of one recording is reported once.
+                 A word of up to 3 letters is matched as a whole word (plural or possessive allowed):
+                 "mom" is not "moment"; "mom*" asks for the start of a word. Setting speech_whole_word_max.
 
 Read-only for Avid: never touches a bin, a project folder or the NAS. Music and SFX bins are skipped (setting
 speech_exclude_bins, a regex on the bin path); Binrunner's own bins always are.
@@ -328,11 +330,11 @@ def _runs(segs, alts, window=1, skip=None):
     for i, s in enumerate(segs):
         if skip and skip(i):
             continue
-        if pullmod._hit(s["text"], alts):
+        if pullmod._hit(s["text"], alts, whole_short=True):
             hit.add(i)
         elif window:
             nxt = segs[i + 1:i + 1 + window]
-            if nxt and pullmod._hit(" ".join(x["text"] for x in [s] + nxt), alts) and not any(pullmod._hit(x["text"], alts) for x in nxt):
+            if nxt and pullmod._hit(" ".join(x["text"] for x in [s] + nxt), alts, whole_short=True) and not any(pullmod._hit(x["text"], alts, whole_short=True) for x in nxt):
                 hit.update(range(i, i + 1 + len(nxt)))
     runs = []
     for i in sorted(hit):
@@ -388,7 +390,7 @@ def search(project, query, who=None, where="all", max_hits=40):
             hits.append({"kind": kind, "clip": clip, "source": sid, "bins": bins[:3], "t_start": segs[lo]["t_start"], "t_end": segs[hi]["t_end"],
                          "at": pullmod._hms(segs[lo]["t_start"]), "text": text,
                          "before": segs[lo - 1]["text"] if lo else "", "after": segs[hi + 1]["text"] if hi + 1 < len(segs) else "",
-                         "score": pullmod._score(text, alts)})
+                         "score": pullmod._score(text, alts, whole_short=True)})
     # the same line in two copies of one recording (an interview, its raw call file, its audio-only file): once
     hits.sort(key=lambda h: (h["kind"] != "interview", h["clip"], h["t_start"]))
     kept, seen = [], {}

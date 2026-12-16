@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["BINRUNNER_WRITER_LOCK"] = os.path.join(tempfile.mkdtemp(), "writer.lock")
 
 from avidmcp import writer
+writer.LOCK = os.environ["BINRUNNER_WRITER_LOCK"]      # holds even when another test module imported writer first
 
 HOLD = ("import os,sys,time; sys.path.insert(0, %r); from avidmcp import writer\n"
         "with writer.job('group_pair', 'SANDBOX') as j:\n    j.step('grouping'); print('held', flush=True); time.sleep(30)")

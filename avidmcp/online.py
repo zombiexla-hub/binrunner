@@ -12,7 +12,7 @@ Gate: avb_integrity.compare(before, after) must pass and every track must keep t
 """
 from __future__ import annotations
 import avb
-from . import avb_container, avb_integrity
+from . import avb_container, avb_integrity, seqcheck
 from .mobid import norm_id
 
 DISCARDS = ("muted clips", "muted tracks", "hidden video", "locators")
@@ -687,12 +687,14 @@ def online_cleanup(project, sequence=None, stage="plan", apply=False, day=None, 
             lanes_ok = all(f_["track"] in refused_tracks for f_ in left)
             clean_ok = not any(left_over.values())
             cont = avb_container.compare_shape(snap, out, allow_object_changes=True)   # still Avid-shaped (11-17 decompile)
-            ok = length_ok and integ["ok"] and lanes_ok and clean_ok and cont["ok"]
+            rules = seqcheck.check_file(out)             # Avid's own sequence rules + one holder per object
+            ok = length_ok and integ["ok"] and lanes_ok and clean_ok and cont["ok"] and rules["ok"]
             res = {"stage": stage, "online": online, "bin": _os.path.relpath(bin_path, root), "lane_moves": moves,
                    "discards": {k: v for k, v in disc.items() if k not in ("length_ok", "integrity", "ok")},
                    "track_shape": shape,
                    "gates": {"lengths": length_ok, "integrity": integ["ok"], "container": cont["ok"],
                              "container_differences": cont["differences"],
+                             "avid_rules": rules["by_rule"] or "pass", "avid_rule_findings": rules["findings"][:10],
                              "wrong_lane_left": [(x["track"], x["at"]) for x in left],
                              "left_in_written_file": left_over},
                    "scratch": out, "ok": ok}

@@ -93,3 +93,27 @@ def test_search_where_and_who(monkeypatch, tmp_path):
     assert r["total"] == 1 and r["hits"][0]["clip"] == "Ann_Interview"       # cast filter: interview by name; footage by clip, bin and folder names
     assert S.search("SHOW", "cheers|march")["total"] == 2
     assert S.search("SHOW", "   ").get("refused")
+
+
+def test_short_terms_match_whole_words_in_speech_search_only(monkeypatch, tmp_path):
+    P = S.pullmod
+    mom = P._terms("mom")
+    assert P._hit("That was a big moment for us", mom)                              # pull: start of a word, as before
+    assert not P._hit("That was a big moment for us", mom, whole_short=True)        # speech_search: "mom" is not "moment"
+    for line in ("I called my mom.", "Both moms came", "At my mom's house", "at my mom\u2019s house", "MOM!"):
+        assert P._hit(line, mom, whole_short=True), line
+    assert P._hit("That was a big moment", P._terms("mom*"), whole_short=True)      # * = start of a word again
+    assert P._hit("we got married", P._terms("marr"), whole_short=True)             # longer terms keep word endings
+    assert not P._hit("a career in music", P._terms("car"), whole_short=True) and P._hit("two cars", P._terms("car"), whole_short=True)
+    assert P._hit("the boxes", P._terms("box"), whole_short=True)
+    assert P._score("mom, moment, moms", mom) == (1, 3) and P._score("mom, moment, moms", mom, whole_short=True) == (1, 2)
+    assert P._hit("anything", P._terms("*")) is False
+    monkeypatch.setenv("BINRUNNER_SPEECH_WHOLE_WORD_MAX", "0")                      # setting: 0 = off
+    assert P._hit("That was a big moment", mom, whole_short=True)
+    monkeypatch.delenv("BINRUNNER_SPEECH_WHOLE_WORD_MAX")
+    _fixture(monkeypatch, tmp_path)
+    _write(os.path.join(S.ROOT, "SHOW", "party-22222222-transcript.timing.jsonl"),
+           [{"t_start": 3.0, "t_end": 6.0, "text": "This is the moment."}, {"t_start": 20.0, "t_end": 22.0, "text": "Hi mom."}])
+    r = S.search("SHOW", "mom")
+    assert r["total"] == 1 and r["hits"][0]["text"] == "Hi mom."
+    assert S.search("SHOW", "mom*")["total"] == 2

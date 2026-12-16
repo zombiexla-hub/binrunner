@@ -64,9 +64,27 @@ def is_iv(segs, labels, i):
     return is_interviewer(segs[i]["text"])
 
 
-def _hit(text, alts):
+_SHORT_MAX = 3
+
+
+def _term_re(term, whole_short=False):
+    """A term matches the START of a word ("marr" finds "married"); `pull` keeps that on purpose for word endings.
+    With whole_short (speech_search), a single word of up to `speech_whole_word_max` letters (default 3) must be the
+    whole word, plural or possessive allowed: "mom" finds "mom", "moms", "mom's", not "moment". A trailing * asks
+    for the start-of-word match again: "cry*" finds "crying"."""
+    core = term.rstrip("*")
+    if not core:
+        return r"\b" + re.escape(term)
+    pat = r"\b" + re.escape(core)
+    if whole_short and core == term and " " not in core:
+        if len(re.sub(r"[^a-z0-9]", "", core)) <= int(config.setting("speech_whole_word_max", _SHORT_MAX)):
+            pat += r"(?:['\u2019]s|es|s)?\b"
+    return pat
+
+
+def _hit(text, alts, whole_short=False):
     t = text.lower()
-    return any(all(re.search(r"\b" + re.escape(term), t) for term in terms) for terms in alts)
+    return any(all(re.search(_term_re(term, whole_short), t) for term in terms) for terms in alts)
 
 
 def _close(a, b):
@@ -178,11 +196,11 @@ def search(project, query, who=None, context_s=1.0, window=1, max_bites=40):
             "ranked": len(bites) > max_bites, "interviews_searched": len(load_transcripts(name))}
 
 
-def _score(text, alts):
+def _score(text, alts, whole_short=False):
     """(distinct alternatives matched, total term hits): a bite that says more of what was asked ranks first."""
     t = text.lower()
-    n_alt = sum(all(re.search(r"\b" + re.escape(term), t) for term in terms) for terms in alts)
-    n_hit = sum(len(re.findall(r"\b" + re.escape(term), t)) for terms in alts for term in terms)
+    n_alt = sum(all(re.search(_term_re(term, whole_short), t) for term in terms) for terms in alts)
+    n_hit = sum(len(re.findall(_term_re(term, whole_short), t)) for terms in alts for term in terms)
     return n_alt, n_hit
 
 

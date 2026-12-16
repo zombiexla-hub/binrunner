@@ -11,8 +11,9 @@ from . import bible as biblemod
 def status():
     st = sense.sense()
     from . import writer
-    return {"avid": st.to_dict(), "writer": writer.status(), "store": store.DB, "bible_dir": biblemod.BIBLE_DIR,
-            "projects": [p["name"] for p in proj.list_projects()]}
+    from . import compat
+    return {"avid": st.to_dict(), "compat": compat.check(), "writer": writer.status(), "store": store.DB,
+            "bible_dir": biblemod.BIBLE_DIR, "projects": [p["name"] for p in proj.list_projects()]}
 
 
 def list_projects():

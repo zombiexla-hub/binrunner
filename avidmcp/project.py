@@ -1,6 +1,7 @@
 """Find Avid projects and their bins on disk (no Avid needed)."""
 import os, time
 
+from . import bible
 from .paths import project_roots, check_read
 
 SKIP_DIRS = {"SearchData", "Statistics", "WaveformCache"}
@@ -84,6 +85,16 @@ def saving_now(path, grace_s=WRT_GRACE_S):
         return False
 
 
+def _bible_bins(project):
+    """The show's own bins: the bible's `bins.required`, as lower-case names relative to the project folder.
+    Empty when the project has no bible or the bible cannot be read (the caller then stays ambiguous)."""
+    try:
+        b = bible.load(os.path.basename(os.path.normpath(find_project(project)))) or {}
+    except bible.BibleError:
+        return set()
+    return {str(r).lower().removesuffix(".avb") for r in (b.get("bins") or {}).get("required") or []}
+
+
 def resolve_bin(project, bin_name):
     """Accept 'CURRENT CUT', a full relative name, or a path."""
     if bin_name.endswith(".avb") and os.path.isfile(bin_name):
@@ -96,6 +107,13 @@ def resolve_bin(project, bin_name):
     hits = exact or [b for b in bins if want in b["bin"].lower() and not b["trash"]]
     if not hits:
         raise FileNotFoundError(f"no bin matching {bin_name!r}")
+    if len(hits) > 1:
+        # A short name ('INTERVIEWS') can also sit inside a support bin's name ('CUT SOURCES - INTERVIEWS').
+        # The show's own tree (bible `bins.required`) settles it, and only when it names exactly one of them.
+        own = _bible_bins(project)
+        named = [h for h in hits if h["bin"].lower() in own]
+        if len(named) == 1:
+            hits = named
     if len(hits) > 1:
         raise LookupError(f"{bin_name!r} matches several bins: {[h['bin'] for h in hits]}")
     return hits[0]["path"]

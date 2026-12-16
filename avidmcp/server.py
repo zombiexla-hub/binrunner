@@ -6,9 +6,18 @@ Tools with an `apply` flag return a plan by default (apply=false). With apply=tr
 project named in the write_projects setting (a sandbox copy of your show), with Avid idle; exports
 (`output`) may run on any open project and never write bins.
 """
-from mcp.server.mcpserver import MCPServer
+from typing import Annotated
 
-from . import tools
+from mcp.server.mcpserver import Context, ElicitationResult, MCPServer, Resolve
+
+from . import confirm, gates, tools
+
+
+
+def _gate(resolver):
+    """The type of a tool's `confirmed` parameter: filled by the write confirm gate, never by the model."""
+    return Annotated[ElicitationResult[confirm.Confirm], Resolve(resolver)]
+
 
 try:
     from importlib.metadata import version as _version
@@ -21,14 +30,20 @@ mcp = MCPServer(
     version=__version__,
     instructions=("Binrunner is an assistant editor for Avid Media Composer. Read tools never change a bin. "
                   "Tools with an `apply` flag return a plan unless apply=true; show the plan to the editor "
-                  "before applying. Writes happen only in a configured sandbox project. Project and bin names "
+                  "before applying. A call that changes a project asks the editor to confirm in the client first "
+                  "when the client can ask; if the editor declines, do not retry unless asked. Writes happen only in a configured sandbox project. Project and bin names "
                   "can be partial (e.g. 'MyShow', 'CURRENT CUT')."),
 )
 
 
-@mcp.tool(description="Is Media Composer running, idle, and which project is open. Lists known projects.")
-def status() -> dict:
-    return tools.status()
+@mcp.tool(description="Is Media Composer running, idle, and which project is open. Lists known projects. `client` "
+                      "says which MCP client is connected and whether it can show the editor a write confirm. `compat` "
+                      "says which Media Composer is installed, whether Binrunner was tested on it, and which API "
+                      "methods it calls that this version lacks (read its notes before any write on a new version).")
+def status(ctx: Context) -> dict:
+    out = tools.status()
+    out["client"] = confirm.client(ctx)
+    return out
 
 
 @mcp.tool(description="List Avid projects found on this Mac.")
@@ -111,9 +126,16 @@ def transcript_tracker(project: str, bin: str | None = None, sla_hours: float | 
                       "first failure. Writes are refused unless the open project is on the sandbox allow-list and Avid is idle. "
                       "Never touches the source bin (opened read-only), never deletes.")
 def group_pair(project: str, bin: str = "MUSIC", only: list[str] | None = None,
-               dest_bin: str | None = None, apply: bool = False) -> dict:
+               dest_bin: str | None = None, apply: bool = False,
+               confirmed: _gate(gates.group_pair) = None) -> dict:
     from .groups import group_pair as run
-    return run(project, bin, only, dest_bin, apply)
+    no = confirm.verdict(confirmed, project, "group_pair")
+    if no:
+        return no
+    out = run(project, bin, only, dest_bin, apply)
+    if not apply:
+        gates.saw_group_pair(project, bin, only, dest_bin, out)
+    return out
 
 
 @mcp.tool(description="End-of-shift handoff: what Binrunner did since the last handoff (done), what broke, and what is "
@@ -150,8 +172,12 @@ def prep_media(project: str = "", mode: str = "pair_mux", bin: str = "MUSIC", on
                       "same media refs, gone from CURRENT CUT, live cut untouched). Keeps the newest by default or `keep` by name. "
                       "apply=false (default) returns the plan. Writes only in a sandbox project, one writer at a time; the receipt "
                       "carries the undo.")
-def version_cut(project: str, keep: str | None = None, apply: bool = False) -> dict:
+def version_cut(project: str, keep: str | None = None, apply: bool = False,
+                confirmed: _gate(gates.version_cut) = None) -> dict:
     from .versioncut import version_cut as run
+    no = confirm.verdict(confirmed, project, "version_cut")
+    if no:
+        return no
     return run(project, keep, apply)
 
 
@@ -162,8 +188,11 @@ def version_cut(project: str, keep: str | None = None, apply: bool = False) -> d
                       "original is never marked) into 'BR NOTES <date>' and adds the locators; idempotent. compare_to = a later "
                       "version: which notes it changed (ADDRESSED?) vs left as they were (OPEN) — evidence, not a verdict.")
 def notes_in(project: str, notes_file: str, sequence: str, author: str = "Notes", apply: bool = False,
-             compare_to: str | None = None) -> dict:
+             compare_to: str | None = None, confirmed: _gate(gates.notes_in) = None) -> dict:
     from .notesin import notes_in as run
+    no = confirm.verdict(confirmed, project, "notes_in")
+    if no:
+        return no
     return run(project, notes_file, sequence, author, apply, compare_to)
 
 
@@ -181,8 +210,11 @@ def transcribe(project: str, only: str | None = None, start: bool = False) -> di
                       "(default) lists the bites with source TCs. apply=true makes one subclip per bite in 'BR PULLS <date>' "
                       "(sandbox only, one writer at a time), named '<WHO> | <first words> | <TC>', verified from the bin file.")
 def pull(project: str, query: str, who: str | None = None, context_s: float = 1.0, max_bites: int = 40,
-         apply: bool = False) -> dict:
+         apply: bool = False, confirmed: _gate(gates.pull) = None) -> dict:
     from .pull import pull as run
+    no = confirm.verdict(confirmed, project, "pull")
+    if no:
+        return no
     return run(project, query, who, context_s, max_bites, apply)
 
 
@@ -263,8 +295,12 @@ def turnover_package(project: str, sequence: str | None = None, apply: bool = Fa
                       "Binrunner test bins go to '_BINRUNNER'. Never deletes. apply=false = plan. stage='items' needs Avid "
                       "open (MoveBinItems, verified from bin files); stage='files' needs Avid closed (whole-bin moves).")
 def project_tidy(project: str, apply: bool = False, stage: str = "items", old_cuts_from: list[str] | None = None,
-                 file_into_archive: list[str] | None = None, keep_root: list[str] | None = None) -> dict:
+                 file_into_archive: list[str] | None = None, keep_root: list[str] | None = None,
+                 confirmed: _gate(gates.project_tidy) = None) -> dict:
     from .projtidy import project_tidy as run
+    no = confirm.verdict(confirmed, project, "project_tidy")
+    if no:
+        return no
     return run(project, apply, stage, old_cuts_from=old_cuts_from or (), file_into_archive=file_into_archive or (),
                keep_root=keep_root or ())
 
@@ -274,11 +310,14 @@ def project_tidy(project: str, apply: bool = False, stage: str = "items", old_cu
                       "+ '_FINAL', export copies purple + '_EXPORT', all others red. Skips Trash and _BINRUNNER. "
                       "apply=false = plan; apply=true (sandbox guard) verifies every change from the bin files.")
 def label_sequences(project: str, show: str, last_change: str, finals: list[str] | None = None, initials: str = "LG",
-                    apply: bool = False) -> dict:
+                    apply: bool = False, confirmed: _gate(gates.label_sequences) = None) -> dict:
     from .projtidy import label_plan, apply_labels
     from .mcapi import MCAPI
     from .guard import check_write, WriteRefused
     from . import writer
+    no = confirm.verdict(confirmed, project, "label_sequences")
+    if no:
+        return no
     steps = label_plan(project, show, last_change, finals or (), initials)
     if not apply:
         return {"project": project, "mode": "plan only", "changes": [{k: s[k] for k in ("bin", "name", "new_name", "color", "role")} for s in steps]}
@@ -300,9 +339,16 @@ def label_sequences(project: str, show: str, last_change: str, finals: list[str]
                       "lengths, no wrong-lane left; apply=true writes with a backup) | 'verify' (Avid open: open/close twice + "
                       "track read-back) | 'nulltest' (export + audio null vs reference= .mov of the original). Sandbox only.")
 def online_cleanup(project: str, stage: str = "plan", apply: bool = False, sequence: str | None = None,
-                   online: str | None = None, day: str | None = None, reference: str | None = None) -> dict:
+                   online: str | None = None, day: str | None = None, reference: str | None = None,
+                   confirmed: _gate(gates.online_cleanup) = None) -> dict:
     from .online import online_cleanup as run
-    return run(project, sequence=sequence, stage=stage, apply=apply, day=day, online=online, reference=reference)
+    no = confirm.verdict(confirmed, project, "online_cleanup")
+    if no:
+        return no
+    out = run(project, sequence=sequence, stage=stage, apply=apply, day=day, online=online, reference=reference)
+    if stage == "edit" and not apply:
+        gates.saw_online_edit(project, sequence, online, day, out)
+    return out
 
 
 @mcp.tool(description="Music registry: what each music file IS (title, artist, version, explicit, composer, publisher, PRO, "
@@ -333,8 +379,12 @@ def music_registry(action: str = "list", project: str | None = None, sequence: s
                       "quoted word. plan_file: .json list of {interview, quote, [quote_end], [in], [out], [speaker]}.")
 def paper_cut_in(project: str, plan_file: str | None = None, stage: str = "plan", apply: bool = False,
                  name: str = "PAPERCUT", run: str | None = None, source_bin: str | None = None,
-                 tsv: str | None = None, max_lead: float = 2.0) -> dict:
+                 tsv: str | None = None, max_lead: float = 2.0,
+                 confirmed: _gate(gates.paper_cut_in) = None) -> dict:
     from .papercutin import paper_cut_in as go
+    no = confirm.verdict(confirmed, project, "paper_cut_in")
+    if no:
+        return no
     return go(project, plan_file, stage, apply, name, run, source_bin, tsv, max_lead)
 
 
@@ -345,8 +395,12 @@ def paper_cut_in(project: str, plan_file: str | None = None, stage: str = "plan"
                       "stage='build' (apply=true, Avid closed) writes a new bin '_BINRUNNER/BR STRINGOUT <date>' in the "
                       "sandbox; stage='markers' (apply=true, sandbox open in Avid) adds the cut-in markers.")
 def stringout(project: str, query: str, who: str | None = None, stage: str = "plan", apply: bool = False,
-              name: str | None = None, max_bites: int = 40, run: str | None = None) -> dict:
+              name: str | None = None, max_bites: int = 40, run: str | None = None,
+              confirmed: _gate(gates.stringout) = None) -> dict:
     from .papercutin import stringout as go
+    no = confirm.verdict(confirmed, project, "stringout")
+    if no:
+        return no
     return go(project, query, who, stage, apply, name, max_bites, run)
 
 
@@ -377,7 +431,8 @@ def speech_index(project: str, stage: str = "plan", only: str | None = None, lim
                       "in `pull`: words that must all appear, \"quoted phrases\", a|b alternatives; who = a cast name/code "
                       "from the bible; where = all | interviews | footage. Each hit: the clip, its bins, the time into the "
                       "clip, the line and the lines around it. A line found in two copies of one recording is reported "
-                      "once (also_in). Says how much footage is not indexed yet.")
+                      "once (also_in). A word of up to 3 letters must be the whole word (\"mom\" finds mom, moms, mom's, "
+                      "not moment); add * for the start of a word (\"mom*\"). Says how much footage is not indexed yet.")
 def speech_search(project: str, query: str, who: str | None = None, where: str = "all", max_hits: int = 40) -> dict:
     from .speech import search as run
     return run(project, query, who, where, max_hits)
@@ -402,9 +457,13 @@ def sandbox_drift(sandbox: str, real: str) -> dict:
 
 
 @mcp.tool(description="Move Avid's '<cut>.Exported.NN' copies (left by AAF exports) out of the cut bins into the "
-                      "'AAF EXPORTS' bin, verified from the bin files (same mob ids, nothing else touched). apply=false = plan.")
-def tidy_exports(project: str, apply: bool = False) -> dict:
+                      "'AAF EXPORTS' bin, verified from the bin files (same mob ids, nothing else touched). apply=false = plan. "
+                      "apply=true asks the editor to confirm in the client first, when the client can ask.")
+def tidy_exports(project: str, apply: bool = False, confirmed: _gate(gates.tidy_exports) = None) -> dict:
     from .aafexports import tidy_exports as run
+    no = confirm.verdict(confirmed, project, "tidy_exports")
+    if no:
+        return no
     return run(project, apply)
 
 
@@ -413,15 +472,35 @@ def tidy_exports(project: str, apply: bool = False) -> dict:
                       "Each angle is measured against the first; an unsure angle sends its setup to REVIEW. apply=true "
                       "(sandbox only) builds subclips + groups in a 'BR GROUPS' bin and verifies every angle's sync point.")
 def group_angles(project: str, bin: str, setups: list[dict] | None = None, dest_bin: str | None = None,
-                 apply: bool = False) -> dict:
+                 apply: bool = False, confirmed: _gate(gates.group_angles) = None) -> dict:
     from .multigroup import group_angles as run
-    return run(project, bin, setups, dest_bin, apply)
+    no = confirm.verdict(confirmed, project, "group_angles")
+    if no:
+        return no
+    out = run(project, bin, setups, dest_bin, apply)
+    if not apply:
+        gates.saw_group_angles(project, bin, setups, dest_bin, out)
+    return out
 
 
 @mcp.tool(description="AMA-link local media files into a Binrunner 'BR ' bin (sandbox only; never the NAS, never copies).")
-def link_media(project: str, files: list[str], bin: str | None = None, apply: bool = False) -> dict:
+def link_media(project: str, files: list[str], bin: str | None = None, apply: bool = False,
+               confirmed: _gate(gates.link_media) = None) -> dict:
     from .multigroup import link_media as run
+    no = confirm.verdict(confirmed, project, "link_media")
+    if no:
+        return no
     return run(project, files, bin, apply)
+
+
+@mcp.tool(description="Avid's own sequence rules, checked offline (read-only): every sequence in one bin, or in all "
+                      "of a project's bins (about half a minute), against the rules Media Composer's Console checker "
+                      "(CheckSequences) reports, plus the one-holder rule whose breach crashes Avid when a bin closes. "
+                      "Avid does not run these checks when it opens a bin, so a broken sequence opens fine and fails "
+                      "later. Findings name the rule, the sequence and the place. sequence = one sequence by name.")
+def seq_check(project: str, bin: str | None = None, sequence: str | None = None) -> dict:
+    from .seqcheck import check_project
+    return check_project(project, bin, sequence)
 
 
 @mcp.tool(description="Show the project's bible.yaml (house rules every check lints against).")

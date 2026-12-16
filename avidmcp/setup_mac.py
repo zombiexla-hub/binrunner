@@ -183,8 +183,16 @@ def main(argv=None):
         f.write(fds.SerializeToString())
     os.replace(ps + ".tmp", ps)
     open(os.path.join(a.out, "methods.txt"), "w").write("\n".join(methods) + "\n")
+    from . import compat
+    rec = compat.record_source(a.out, a.app, len(methods))
+    gone = compat.missing_methods(set(methods))
     print(f"wrote {ps}: {len(methods)} API methods from {len(bins)} binary(ies)" +
           (f"; missing deps {missing}" if missing else ""))
+    v = rec.get("media_composer")
+    if v and compat.major_minor(v) not in compat.TESTED:
+        print(f"note: Media Composer {v} is not a tested version (tested: {', '.join(sorted(compat.TESTED))}); see COMPATIBILITY.md")
+    for m, tools in gone.items():
+        print(f"WARNING: this Media Composer has no API method {m}; affected: {'; '.join(tools)}")
     print("Next: open Media Composer, then add Binrunner to your MCP client (see README).")
     return 0
 

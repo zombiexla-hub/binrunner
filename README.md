@@ -23,7 +23,9 @@ Composer are trademarks of Avid Technology, Inc.
 - **AE vocabulary.** Tools are named and scoped like the jobs on an AE's list, not like API calls.
 
 ## Requirements
-- macOS with Media Composer (tested: 2026.8 on Apple silicon). Bin and file tools work without Avid running.
+- macOS with Media Composer (tested: 2026.8 on Apple silicon; see [COMPATIBILITY.md](COMPATIBILITY.md) for what
+  that means, other versions, and what still works if Avid's local API changes). Bin and file tools work without
+  Avid running.
 - Python 3.11+
 - `ffmpeg` / `ffprobe` on PATH (`brew install ffmpeg`) for audio sync, exports and media prep.
 - Optional: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli` + a ggml model) for `transcribe`.
@@ -84,7 +86,7 @@ review) and **BR Master** (your delivery codec, no burn).
 
 | tool | job |
 |---|---|
-| `status`, `list_projects`, `list_bins`, `read_bin`, `where_is`, `open_bins` | What is in the project, and what Avid has open. |
+| `status`, `list_projects`, `list_bins`, `read_bin`, `where_is`, `open_bins` | What is in the project, and what Avid has open. `status` also says whether your Media Composer version was tested (`compat`). |
 | `what_changed` | Added / removed / renamed / modified items since the last check. |
 | `media_check` | Online/offline audit: linked files by path, managed MXF by UMID. |
 | `bin_lint` | Bins against the bible: missing bins, crowded CURRENT CUT, naming, ghost clips, risky media, interrupted saves. |
@@ -104,7 +106,8 @@ review) and **BR Master** (your delivery codec, no burn).
 | `stringout` | Topic string-out: every bite where the cast talks about a subject, found in the transcripts and cut clean from the words, as one sequence in a new bin. |
 | `speech_index` | Makes all footage searchable by what is said: every clip with audio, grouped by its original source file, transcribed in the background. Interviews already transcribed are reused. |
 | `speakers` | Tells the cast member from the interviewer in each interview by voice (local model), so pulls, string-outs and searches drop interviewer lines. Needs `pip install sherpa-onnx soundfile` and a speaker embedding model. |
-| `speech_search` | Find any spoken line in the interviews and the indexed footage: clip, bins, time into the clip, the line and the lines around it. |
+| `speech_search` | Find any spoken line in the interviews and the indexed footage: clip, bins, time into the clip, the line and the lines around it. A word of up to 3 letters is matched whole ("mom" is not "moment"); `mom*` matches the start of a word. |
+| `seq_check` | Avid's own sequence rules, checked offline: what Media Composer's Console checker would report, before a broken sequence crashes a bin. |
 | `sandbox_drift` | Does the sandbox still hold the real project's cuts? |
 | `bible_show` | Show the project's bible. |
 
@@ -131,6 +134,8 @@ review) and **BR Master** (your delivery codec, no burn).
   has open.
 - Network shares are not walked (a directory walk over SMB can wedge a slow NAS).
 - One writer at a time (`~/.binrunner/writer.lock`).
+- The editor confirms each project write in the MCP client before it runs (`confirm_writes: auto | always | never`;
+  `always` refuses a write when the client cannot ask).
 - Binrunner reads and writes Avid's `.avb` bin format through [pyavb](https://github.com/markreidvfx/pyavb). That
   format is not publicly documented by Avid; keep backups (Avid's Attic) and test on a sandbox first.
 
