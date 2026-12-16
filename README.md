@@ -31,8 +31,9 @@ directly and, when Media Composer is open, through its local API.
 project files. Avid does not document or support this use; see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 **Does my footage leave my machine?** Binrunner does not upload media, bins or transcripts. Transcription and the
-speaker model run locally. One tool goes online: `music_registry` asks YouTube for the public title of a video ID it
-finds in a music file name. What your MCP client (the AI you connect) does with tool results is up to that client.
+speaker model run locally, and so does the picture model. Two things go online: `music_registry` asks YouTube for the
+public title of a video ID it finds in a music file name, and the first `picture_index` run downloads its model file
+(about 600 MB) from Hugging Face. What your MCP client (the AI you connect) does with tool results is up to that client.
 
 **Will it change my show?** Not unless you set up a sandbox copy and say `apply`. Every write is planned first,
 confirmed by you in the client, and checked by reading the saved bin back.
@@ -46,6 +47,7 @@ confirmed by you in the client, and checked by reading the saved bin back.
 - Python 3.11+
 - `ffmpeg` / `ffprobe` on PATH (`brew install ffmpeg`) for audio sync, exports and media prep.
 - Optional: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli` + a ggml model) for `transcribe`.
+- Optional: `pip install 'binrunner[picture]'` (PyTorch + open_clip, about 900 MB) for `picture_index` and `picture_search`.
 
 ## Install
 ```sh
@@ -78,6 +80,10 @@ Then ask: *"Run the dailies report on MyShow."*
 | `project_roots` | `~/Documents/Avid Projects` | Where Avid projects live. |
 | `transcripts` | `~/Movies/Binrunner Transcripts` | `<project>/<Interview>-transcript.timing.jsonl` files. |
 | `speech_index` | `~/.binrunner/speech` | Where `speech_index` keeps footage transcripts and `<show>/index.json`. |
+| `picture_index` | `~/.binrunner/picture` | Where `picture_index` keeps frame embeddings, thumbnails and `<show>/index.json`. |
+| `picture_step_s`, `picture_max_frames` | `4`, `150` | One frame every N seconds; at most this many frames per source (a long interview is spread thinner). |
+| `picture_floor` | `0.225` | Score a frame must reach to count as found (for the default model). Lower finds more and lets more junk in. |
+| `picture_model`, `picture_weights` | `ViT-B-32`, `laion2b_s34b_b79k` | The open_clip model. Changing it means indexing again. |
 | `speaker_embedding_model` | `~/.binrunner/models/speaker/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx` | A sherpa-onnx speaker embedding model for `speakers`. |
 | `speech_exclude_bins` | `MUSIC\|SFX\|SOUND ?EFFECTS` | Regex on the bin path: bins `speech_index` leaves out. |
 | `whisper_cli`, `whisper_model` | `whisper-cli`, none | Engine for `transcribe` and `paper_cut_in`. |
@@ -124,6 +130,8 @@ review) and **BR Master** (your delivery codec, no burn).
 | `speech_index` | Makes all footage searchable by what is said: every clip with audio, grouped by its original source file, transcribed in the background. Interviews already transcribed are reused. |
 | `speakers` | Tells the cast member from the interviewer in each interview by voice (local model), so pulls, string-outs and searches drop interviewer lines. Needs `pip install sherpa-onnx soundfile` and a speaker embedding model. |
 | `speech_search` | Find any spoken line in the interviews and the indexed footage: clip, bins, time into the clip, the line and the lines around it. A word of up to 3 letters is matched whole ("mom" is not "moment"); `mom*` matches the start of a word. |
+| `picture_index` | Makes all footage searchable by what is in the picture: every clip with picture, grouped by its original source file, sampled and embedded by a local model in the background. Needs `pip install 'binrunner[picture]'`. |
+| `picture_search` | Find shots by plain words ("a city skyline at night"), with words to avoid, or more like one frame. Returns clip, bins, start and end, and a contact sheet to look at. Says "nothing found" when nothing fits. |
 | `seq_check` | Avid's own sequence rules, checked offline: what Media Composer's Console checker would report, before a broken sequence crashes a bin. |
 | `sandbox_drift` | Does the sandbox still hold the real project's cuts? |
 | `bible_show` | Show the project's bible. |

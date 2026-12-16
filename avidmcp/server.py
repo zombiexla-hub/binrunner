@@ -438,6 +438,34 @@ def speech_search(project: str, query: str, who: str | None = None, where: str =
     return run(project, query, who, where, max_hits)
 
 
+@mcp.tool(description="Picture index (read-only for Avid): makes a project's footage searchable by what is IN the picture. "
+                      "Every clip with picture (video with or without sound, stills, graphics) is grouped by its original "
+                      "source file; the best local copy is sampled (one frame every picture_step_s seconds, at most "
+                      "picture_max_frames per source), black and flat frames are dropped, and each frame gets an embedding "
+                      "from a local image-text model. Needs the optional extra: pip install 'binrunner[picture]'; the model "
+                      "file is downloaded once. stage='plan' (default) = what there is to index and how long it takes | "
+                      "'start' (background, resumable) | 'status'. only = regex on clip, bin or file name; retry_failed = try "
+                      "again the sources that failed before.")
+def picture_index(project: str, stage: str = "plan", only: str | None = None, limit: int | None = None,
+                  retry_failed: bool = False) -> dict:
+    from .picture import picture_index as run
+    return run(project, stage, only, limit, retry_failed)
+
+
+@mcp.tool(description="Picture search (read-only): find shots by plain words (query='a city skyline at night'), with words "
+                      "to avoid (not_words), or more like one frame (like='<clip name>@<seconds>', as returned in each "
+                      "hit's `like`). who = a cast name/code from the bible (matched on clip, bin and folder names, not on "
+                      "faces); where = regex on the bin path. Neighbouring frames of one clip merge into one shot with a "
+                      "start and an end; at most per_clip shots per clip. Below the floor (setting picture_floor) the "
+                      "answer is nothing_found, not the least bad frames. Each hit: clip, bins, start, end, score. `sheet` "
+                      "is a contact sheet image for the editor: show it, do not describe it. Says how much footage is not "
+                      "indexed.")
+def picture_search(project: str, query: str | None = None, not_words: str | None = None, like: str | None = None,
+                   who: str | None = None, where: str | None = None, max_hits: int = 24, per_clip: int = 2) -> dict:
+    from .picture import search as run
+    return run(project, query, not_words, like, who, where, max_hits, per_clip)
+
+
 @mcp.tool(description="Bite ledger (Phase 4, read-only): every interview bite a cut uses, in record order: who, interview "
                       "time (consolidated pieces map back to the full interview), transcript text, how many clips make up "
                       "the bite, repeats inside the cut, and which other cuts in the project carry the same bite (Binrunner "

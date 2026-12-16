@@ -74,3 +74,14 @@ def lookup(con=None):
         for u in (umids or "").split():
             out.setdefault(u, path)
     return out
+
+
+def lookup_all(con=None):
+    """material-hex -> EVERY indexed MXF that carries it. A clip's picture and each of its audio tracks are separate
+    files that name the same master, so `lookup` (first path wins) can hand back an audio file for a video clip."""
+    con = con or store.connect()
+    out = {}
+    for path, umids in con.execute("SELECT path, umids FROM mxf_index"):
+        for u in (umids or "").split():
+            out.setdefault(u, []).append(path)
+    return out

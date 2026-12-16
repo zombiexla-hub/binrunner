@@ -42,7 +42,8 @@ Binrunner has two legs. Only one depends on the API.
 **Needs no API (bin files and media files only):** `list_projects`, `list_bins`, `read_bin`, `where_is`,
 `what_changed`, `media_check`, `bin_lint`, `seq_check`, `pair_check`, `transcript_tracker`, `conform_check`,
 `cue_sheet`, `legal_log`, `act_timing`, `turnover_sound`, `bible_keep`, `music_registry`, `bite_ledger`,
-`sandbox_drift`, `handoff_notes`, `transcribe`, `prep_media`, `speech_index`, `speech_search`, `speakers`. `dailies_report` loses only
+`sandbox_drift`, `handoff_notes`, `transcribe`, `prep_media`, `speech_index`, `speech_search`, `speakers`,
+`picture_index`, `picture_search`. `dailies_report` loses only
 Avid's own offline answer. The string-out bins of `paper_cut_in` and `stringout` and the edit step of
 `online_cleanup` are written to the bin file directly.
 
