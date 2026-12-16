@@ -8,6 +8,12 @@ you when your version differs, and what still works if the API changes or goes a
 | Media Composer | macOS | Machine | Bin reads | Bin writes | Live API | Exports |
 |---|---|---|---|---|---|---|
 | 2026.8 (app version 26.8.0) | 26 | Apple silicon | yes | yes | yes | yes |
+| 2024.10 (app version 24.10.0) | 26 | Apple silicon | not run | not run | schema only: 3 methods missing | not run |
+
+2024.10: only the API schema was extracted and compared; Media Composer itself was not run. It has 49 API methods
+where 2026.8 has 70, and lacks three that Binrunner calls: `GetListOfWindows` (the open-bin check in front of `pull`,
+`version_cut`, `notes_in`, `output`, `open_bins` and the string-out tools), `DoCommand` and `MakeActiveWindow`
+(`group_pair`). Expect those tools to fail there; the bin-file tools do not use the API.
 
 Nothing else has been run: no other Media Composer version, no Intel Mac, no Windows, no shared (bin-locked)
 projects on shared storage. "Tested" means run by hand and by the test suite against real reality-TV projects on

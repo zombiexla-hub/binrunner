@@ -22,6 +22,22 @@ Composer are trademarks of Avid Technology, Inc.
   only when asked, only in a project you named as a sandbox, and only while Avid is idle.
 - **AE vocabulary.** Tools are named and scoped like the jobs on an AE's list, not like API calls.
 
+## Questions
+**Is there an MCP server for Avid Media Composer on a Mac?** This is one. It works on the project's bin files
+directly and, when Media Composer is open, through its local API.
+
+**Do I need Avid's SDK or a partner agreement?** No. Binrunner uses your own installed Media Composer and your own
+project files. Avid does not document or support this use; see [COMPATIBILITY.md](COMPATIBILITY.md).
+
+**Does my footage leave my machine?** Binrunner does not upload media, bins or transcripts. Transcription and the
+speaker model run locally. One tool goes online: `music_registry` asks YouTube for the public title of a video ID it
+finds in a music file name. What your MCP client (the AI you connect) does with tool results is up to that client.
+
+**Will it change my show?** Not unless you set up a sandbox copy and say `apply`. Every write is planned first,
+confirmed by you in the client, and checked by reading the saved bin back.
+
+**Windows?** Not built and not tested.
+
 ## Requirements
 - macOS with Media Composer (tested: 2026.8 on Apple silicon; see [COMPATIBILITY.md](COMPATIBILITY.md) for what
   that means, other versions, and what still works if Avid's local API changes). Bin and file tools work without
