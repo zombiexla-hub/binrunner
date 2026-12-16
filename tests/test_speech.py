@@ -117,3 +117,77 @@ def test_short_terms_match_whole_words_in_speech_search_only(monkeypatch, tmp_pa
     r = S.search("SHOW", "mom")
     assert r["total"] == 1 and r["hits"][0]["text"] == "Hi mom."
     assert S.search("SHOW", "mom*")["total"] == 2
+
+
+def test_short_word_finds_its_own_forms_and_nothing_else(monkeypatch):
+    """Stage C, 2026-12-16: the whole-word rule lost "crying" and "winners"; the start-of-word rule brought "crystal"."""
+    P = S.pullmod
+    hit = lambda word, line: P._hit(line, P._terms(word), whole_short=True)
+    for line in ("Why are you crying?", "she cries", "I cried", "a good cry", "the cry's"):
+        assert hit("cry", line), line
+    for line in ("a box of crystals", "all in crypto", "a crystal glass"):
+        assert not hit("cry", line), line
+    for line in ("both winners", "the winner", "winning the trophy", "she wins", "we won"):
+        assert hit("win", line), line
+    for line in ("an open window", "the winter line", "under my wing", "two glasses of wine", "wined and dined",
+                 "I won't do it", "i won\u2019t"):
+        assert not hit("win", line), line
+    for line in ("at that funeral", "are you funded", "the funding", "it's funky", "she was way funnier", "so funny"):
+        assert not hit("fun", line), line
+    assert hit("fun", "it's a fun mix")
+    for line in ("a card", "I care", "caring for him", "she cared", "a career"):       # consonant-vowel-consonant doubles: no "caring" from "car"
+        assert not hit("car", line), line
+    assert hit("car", "two cars") and hit("hug", "she hugged me") and hit("use", "using it") and hit("use", "I used it")
+    assert hit("pay", "paying for trips") and hit("pay", "I paid") and hit("ask", "she asked") and hit("ex", "both exes")
+    assert not hit("see", "plant a seed") and hit("see", "seeing him") and not hit("let", "a letter") and not hit("bet", "better")
+    assert hit("cry*", "crystals")                                                     # * = start of a word, as before
+    monkeypatch.setenv("BINRUNNER_SPEECH_WORD_FORMS", "off")                           # setting: plural and possessive only
+    assert not hit("cry", "crying") and hit("mom", "both moms")
+
+
+def test_a_word_does_not_match_inside_a_set_phrase(monkeypatch, tmp_path):
+    idiom = S._idioms()
+    god, biz = S.pullmod._terms("god|church|pray"), S.pullmod._terms("business|company")
+    for line in ("Oh my god, yes!", "oh, my god it's so bad", "but god damn it that is not right", "I swear to God"):
+        assert not S._hit(line, god, idiom), line
+    for line in ("I definitely pray to god", "God knows the truth", "oh my god, I pray every night"):
+        assert S._hit(line, god, idiom), line
+    for line in ("just mind your business", "it wasn't her business", "it wasn't none of her business"):
+        assert not S._hit(line, biz, idiom), line
+    assert S._hit("I started a business", biz, idiom) and S._hit("mind your business, I run a company", biz, idiom)
+    assert S._hit("Oh my god, yes!", S.pullmod._terms('"oh my god"'), idiom)             # a quoted phrase is matched as typed
+    assert S._score("oh my god, god knows", god, idiom) == (1, 1) and S._score("oh my god, god knows", god) == (1, 2)
+    _fixture(monkeypatch, tmp_path)
+    _write(os.path.join(S.ROOT, "SHOW", "party-22222222-transcript.timing.jsonl"),
+           [{"t_start": 3.0, "t_end": 6.0, "text": "Oh my god, look at you."}, {"t_start": 20.0, "t_end": 22.0, "text": "We thank God for this."}])
+    r = S.search("SHOW", "god")
+    assert r["total"] == 1 and r["hits"][0]["text"] == "We thank God for this." and r["left_out"].startswith("1 line(s)")
+    assert S.search("SHOW", '"oh my god"')["total"] == 1
+    monkeypatch.setenv("BINRUNNER_SPEECH_IDIOMS", "off")
+    r = S.search("SHOW", "god")
+    assert r["total"] == 2 and "left_out" not in r
+
+
+def test_one_recording_transcribed_twice_is_one_hit(monkeypatch, tmp_path):
+    """Stage C, 2026-12-16: an interview and its raw call file gave the same passage twice (different wording, different cuts)."""
+    _fixture(monkeypatch, tmp_path)
+    a = ("When we moved to the lake my mom drove the truck the whole way and she never once asked anybody for directions "
+         "because that is the kind of mom she always was with us")
+    b = ("so yeah um when we moved to the lake my mom drove the truck the whole way and uh she never once asked anybody for "
+         "directions you know because that is the kind of mom she always was with us and then")
+    _write(os.path.join(TR, "SHOW", "Ann_Interview-transcript.timing.jsonl"), [{"t_start": 964.0, "t_end": 990.0, "text": a}])
+    _write(os.path.join(S.ROOT, "SHOW", "raw-call-11111111-transcript.timing.jsonl"), [{"t_start": 967.0, "t_end": 995.0, "text": b}])
+    _write(os.path.join(S.ROOT, "SHOW", "party-22222222-transcript.timing.jsonl"),
+           [{"t_start": 3.0, "t_end": 9.0, "text": "My mom is here tonight and she is the reason I am standing in this room at all."}])
+    r = S.search("SHOW", "mom")
+    assert r["total"] == 2
+    iv = next(h for h in r["hits"] if h["kind"] == "interview")
+    assert iv["also_in"] == ["raw call.mp4"] and "_sh" not in iv
+    assert iv["also_at"] == [{"clip": "raw call.mp4", "at": S.pullmod._hms(967.0)}]       # the folded copy keeps its place
+    # one passage starts earlier, the other runs on longer: little of either is shared, but 8 three-word runs are
+    early = "long before any of that we lived up north and nobody knew us at all " * 3 + "i get up early i walk the dog um i i always stop at the same bakery"
+    late = "i get up early i walk the dog um i i always stop at the same bakery " + "and then the day starts for real and it does not stop until dark " * 3
+    assert S._same_take(S._shingles(S._norm(early)), S._shingles(S._norm(late)))
+    assert not S._same_take(S._shingles("a b c d"), S._shingles("a b c d"))               # too short to call a copy
+    two = S._shingles(S._norm(a)), S._shingles(S._norm("completely different words about the lake house and the dock and the boat we bought last summer"))
+    assert not S._same_take(*two)

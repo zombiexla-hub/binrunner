@@ -14,7 +14,9 @@ First public release. 45 MCP tools across four AE roles:
 - Write confirm: the editor confirms each project write in the client (`confirm_writes`).
 - `status` reports `compat`: installed Media Composer vs tested versions, where the API schema came from, and API
   methods this version lacks. See COMPATIBILITY.md.
-- `speech_search`: a word of up to 3 letters is matched as a whole word; `*` matches the start of a word.
+- `speech_search`: a word of up to 3 letters finds itself and its own forms ("cry" finds "crying", not "crystal");
+  `*` matches the start of a word. A single word does not match inside a set phrase ("oh my god", "mind your
+  business"). One recording transcribed twice is reported once.
 - `binrunner-setup`: extracts the API schema from the user's own Media Composer; writes a read-only starter config.
 - Settings layer: environment, then `~/.binrunner/config.yaml`, then safe defaults (no write sandbox until named;
   network mounts denied).

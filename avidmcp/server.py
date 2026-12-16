@@ -431,8 +431,11 @@ def speech_index(project: str, stage: str = "plan", only: str | None = None, lim
                       "in `pull`: words that must all appear, \"quoted phrases\", a|b alternatives; who = a cast name/code "
                       "from the bible; where = all | interviews | footage. Each hit: the clip, its bins, the time into the "
                       "clip, the line and the lines around it. A line found in two copies of one recording is reported "
-                      "once (also_in). A word of up to 3 letters must be the whole word (\"mom\" finds mom, moms, mom's, "
-                      "not moment); add * for the start of a word (\"mom*\"). Says how much footage is not indexed yet.")
+                      "once (also_in), also when the two transcripts differ. A word of up to 3 letters finds itself and "
+                      "its own forms (\"mom\" finds mom, moms, mom's, not moment; \"cry\" finds crying, not crystal); add * "
+                      "for the start of a word (\"cry*\"). A single word does not match inside a set phrase (\"god\" skips "
+                      "\"oh my god\", \"business\" skips \"mind your business\"); `left_out` counts those and a quoted phrase "
+                      "finds them. Says how much footage is not indexed yet.")
 def speech_search(project: str, query: str, who: str | None = None, where: str = "all", max_hits: int = 40) -> dict:
     from .speech import search as run
     return run(project, query, who, where, max_hits)

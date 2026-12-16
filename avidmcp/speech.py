@@ -8,9 +8,11 @@
                  stage: plan (default) | start (detached, resumable, nice'd, one file at a time) | status.
   speech_search  query words, "quoted phrases", a|b alternatives (as in `pull`) over interviews + footage: where it
                  was said (clip, bins, time into the clip), the line, and the lines around it. The same line found
-                 in two copies of one recording is reported once.
-                 A word of up to 3 letters is matched as a whole word (plural or possessive allowed):
-                 "mom" is not "moment"; "mom*" asks for the start of a word. Setting speech_whole_word_max.
+                 in two copies of one recording is reported once, also when the two transcripts differ.
+                 A word of up to 3 letters finds itself and its own forms: "mom" is not "moment", "cry" finds
+                 "crying" and not "crystal"; "cry*" asks for the start of a word. Settings speech_whole_word_max,
+                 speech_word_forms. A single word does not match inside a set phrase ("oh my god", "mind your
+                 business"): `left_out` counts those lines, a quoted phrase finds them. Setting speech_idioms.
 
 Read-only for Avid: never touches a bin, a project folder or the NAS. Music and SFX bins are skipped (setting
 speech_exclude_bins, a regex on the bin path); Binrunner's own bins always are.
@@ -324,17 +326,56 @@ def _norm(t):
     return re.sub(r"[^a-z0-9 ]+", "", (t or "").lower()).strip()
 
 
-def _runs(segs, alts, window=1, skip=None):
+# Set phrases where the word is not about its subject (the editor's stage C, 2026-12-16): "oh my god" is not about God,
+# "mind your business" is not about a business. A single search word does not match inside one; a "quoted phrase"
+# is matched as typed, so "oh my god" in quotes still finds them. Setting speech_idioms: off; more patterns
+# (regex) in the config.yaml list speech_idioms_extra.
+IDIOMS = (
+    r"oh,? my god\w*", r"oh,? god\b", r"god ?damn\w*", r"swear to god\b", r"for god['\u2019]?s sake",
+    r"mind (?:your|my|her|his|their|our) (?:own )?business",
+    r"none of (?:your|my|her|his|their|our|\w+['\u2019]s) (?:damn )?business",
+    r"(?:wasn['\u2019]?t|isn['\u2019]?t|ain['\u2019]?t|not) (?:your|my|her|his|their|our) business",
+)
+
+
+def _idioms():
+    if pullmod._off(config.setting("speech_idioms", "1")):
+        return None
+    extra = config.setting("speech_idioms_extra", None) or []
+    if isinstance(extra, str):
+        extra = [extra]
+    return re.compile("|".join(f"(?:{p})" for p in list(IDIOMS) + [str(x) for x in extra]), re.I)
+
+
+def _texts(text, idiom):
+    t = text.lower()
+    return t, (idiom.sub(" ", t) if idiom else t)
+
+
+def _hit(text, alts, idiom=None):
+    """pull's match with the short-word rule; a single word is looked for outside the set phrases."""
+    t, m = _texts(text, idiom)
+    return any(all(re.search(pullmod._term_re(term, True), t if " " in term else m) for term in terms) for terms in alts)
+
+
+def _score(text, alts, idiom=None):
+    t, m = _texts(text, idiom)
+    n_alt = sum(all(re.search(pullmod._term_re(term, True), t if " " in term else m) for term in terms) for terms in alts)
+    n_hit = sum(len(re.findall(pullmod._term_re(term, True), t if " " in term else m)) for terms in alts for term in terms)
+    return n_alt, n_hit
+
+
+def _runs(segs, alts, window=1, skip=None, idiom=None):
     """Index ranges of matching segments; neighbours merge (gap <= 2 s). A match may be split across two segments."""
     hit = set()
     for i, s in enumerate(segs):
         if skip and skip(i):
             continue
-        if pullmod._hit(s["text"], alts, whole_short=True):
+        if _hit(s["text"], alts, idiom):
             hit.add(i)
         elif window:
             nxt = segs[i + 1:i + 1 + window]
-            if nxt and pullmod._hit(" ".join(x["text"] for x in [s] + nxt), alts, whole_short=True) and not any(pullmod._hit(x["text"], alts, whole_short=True) for x in nxt):
+            if nxt and _hit(" ".join(x["text"] for x in [s] + nxt), alts, idiom) and not any(_hit(x["text"], alts, idiom) for x in nxt):
                 hit.update(range(i, i + 1 + len(nxt)))
     runs = []
     for i in sorted(hit):
@@ -347,6 +388,29 @@ def _runs(segs, alts, window=1, skip=None):
 
 def _load(path):
     return [json.loads(l) for l in open(path) if l.strip()]
+
+
+SAME_TAKE_MIN = 10     # three-word runs a passage needs before a share of them can call it a copy (about 12 words)
+SAME_TAKE_SHARE = 0.6
+SAME_TAKE_RUNS = 8     # this many three-word runs in common = a copy, however differently the two passages are cut
+
+
+def _shingles(norm_text):
+    w = norm_text.split()
+    return {" ".join(w[i:i + 3]) for i in range(len(w) - 2)}
+
+
+def _same_take(a, b):
+    """Two transcriptions of one recording never match word for word and never cut the passage at the same places
+    (stage C, 2026-12-16: an interview and its raw call file both came back; one passage started earlier, the other
+    ran on longer). The same take = the two share 8 three-word runs, or most of the shorter passage's runs are in
+    the longer one. Only a footage hit is ever folded into another hit: two interviews are two recordings, and a
+    line said again in the second one is a second take. The folded hit keeps its place in `also_at`."""
+    n = len(a & b)
+    if n >= SAME_TAKE_RUNS:
+        return True
+    small = min(len(a), len(b))
+    return small >= SAME_TAKE_MIN and n >= SAME_TAKE_SHARE * small
 
 
 def search(project, query, who=None, where="all", max_hits=40):
@@ -383,25 +447,39 @@ def search(project, query, who=None, where="all", max_hits=40):
                 continue
             srcs.append(("footage", stem, sorted(r["names"], key=lambda n: (len(n), n))[0], r["bins"], _load(p)))
     hits = []
+    idiom = _idioms()
+    n_idiom = 0
     for kind, sid, clip, bins, segs in srcs:
         labels = pullmod.speaker_labels(show, sid, len(segs)) if kind == "interview" else None
-        for lo, hi in _runs(segs, alts, skip=(lambda i, segs=segs, labels=labels: pullmod.is_iv(segs, labels, i)) if kind == "interview" else None):
+        skip = (lambda i, segs=segs, labels=labels: pullmod.is_iv(segs, labels, i)) if kind == "interview" else None
+        runs = _runs(segs, alts, skip=skip, idiom=idiom)
+        if idiom:
+            n_idiom += max(0, len(_runs(segs, alts, skip=skip)) - len(runs))
+        for lo, hi in runs:
             text = " ".join(x["text"] for x in segs[lo:hi + 1])
             hits.append({"kind": kind, "clip": clip, "source": sid, "bins": bins[:3], "t_start": segs[lo]["t_start"], "t_end": segs[hi]["t_end"],
                          "at": pullmod._hms(segs[lo]["t_start"]), "text": text,
                          "before": segs[lo - 1]["text"] if lo else "", "after": segs[hi + 1]["text"] if hi + 1 < len(segs) else "",
-                         "score": pullmod._score(text, alts, whole_short=True)})
+                         "score": _score(text, alts, idiom)})
     # the same line in two copies of one recording (an interview, its raw call file, its audio-only file): once
     hits.sort(key=lambda h: (h["kind"] != "interview", h["clip"], h["t_start"]))
     kept, seen = [], {}
     for h in hits:
         k = _norm(h["text"])
+        h["_sh"] = _shingles(k)
         twin = next((x for x in seen.get(k, []) if x["source"] != h["source"] and abs(x["t_start"] - h["t_start"]) <= 3.0), None) if len(k) >= 12 else None
+        if not twin and h["kind"] == "footage":
+            twin = next((x for x in kept if x["source"] != h["source"] and _same_take(x["_sh"], h["_sh"])), None)
         if twin:
-            twin.setdefault("also_in", []).append(h["clip"])
+            twin.setdefault("also_in", [])
+            if h["clip"] not in twin["also_in"]:
+                twin["also_in"].append(h["clip"])
+            twin.setdefault("also_at", []).append({"clip": h["clip"], "at": h["at"]})
             continue
         seen.setdefault(k, []).append(h)
         kept.append(h)
+    for h in kept:
+        h.pop("_sh", None)
     total = len(kept)
     kept.sort(key=lambda h: (-h["score"][0], -h["score"][1], h["kind"] != "interview", h["clip"], h["t_start"]))
     kept = kept[:max_hits]
@@ -409,6 +487,9 @@ def search(project, query, who=None, where="all", max_hits=40):
         h.pop("score", None)
     res = {"ok": True, "show": show, "query": query, "who": who, "where": where, "total": total, "shown": len(kept), "hits": kept,
            "searched": {"interviews": sum(1 for s in srcs if s[0] == "interview"), "footage": sum(1 for s in srcs if s[0] == "footage")}}
+    if n_idiom:
+        res["left_out"] = (f"{n_idiom} line(s) where the word is only part of a set phrase (\"oh my god\", \"mind your business\"); "
+                           "put the phrase in quotes to find them")
     if where != "interviews" and (n_wait or n_off):
         res["not_searched"] = "; ".join(x for x in (
             f"{n_wait} footage source(s) not indexed yet (speech_index)" if n_wait else "",

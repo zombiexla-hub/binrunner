@@ -69,17 +69,63 @@ _SHORT_MAX = 3
 
 def _term_re(term, whole_short=False):
     """A term matches the START of a word ("marr" finds "married"); `pull` keeps that on purpose for word endings.
-    With whole_short (speech_search), a single word of up to `speech_whole_word_max` letters (default 3) must be the
-    whole word, plural or possessive allowed: "mom" finds "mom", "moms", "mom's", not "moment". A trailing * asks
-    for the start-of-word match again: "cry*" finds "crying"."""
+    With whole_short (speech_search), a single word of up to `speech_whole_word_max` letters (default 3) matches the
+    word and its own forms only (`_forms_re`): "mom" finds "mom", "moms", "mom's", not "moment"; "cry" finds "crying",
+    not "crystal". Setting `speech_word_forms: off` narrows that to plural and possessive. A trailing * asks for the
+    start-of-word match again: "cry*" finds "crystal" too."""
     core = term.rstrip("*")
     if not core:
         return r"\b" + re.escape(term)
     pat = r"\b" + re.escape(core)
     if whole_short and core == term and " " not in core:
         if len(re.sub(r"[^a-z0-9]", "", core)) <= int(config.setting("speech_whole_word_max", _SHORT_MAX)):
-            pat += r"(?:['\u2019]s|es|s)?\b"
+            if _off(config.setting("speech_word_forms", "1")) or not core.isalpha():
+                return pat + r"(?:['\u2019]s|es|s)?\b"
+            return _forms_re(core)
     return pat
+
+
+def _off(v):
+    return str(v).strip().lower() in ("0", "false", "no", "off")
+
+
+_VOWELS = "aeiou"
+# Forms no rule gives. Agent nouns and comparatives are listed, never made by rule: a rule that turns "win" into
+# "winner" also turns "let" into "letter", "bet" into "better" and "mat" into "matter".
+_EXTRA = {"win": "won winner winners", "run": "ran runner runners", "sit": "sat", "eat": "ate eaten", "buy": "bought buyer buyers",
+          "pay": "paid", "fly": "flew flown", "man": "men", "die": "dying", "lie": "lying", "tie": "tying",
+          "big": "bigger biggest", "hot": "hotter hottest", "sad": "sadder saddest", "fat": "fatter fattest",
+          "mad": "madder maddest", "old": "older oldest", "new": "newer newest", "low": "lower lowest",
+          "wet": "wetter wettest", "fit": "fitter fittest", "own": "owner owners", "sin": "sinner sinners",
+          "rap": "rapper rappers"}
+
+
+def _forms_re(core):
+    """A short word and its OWN forms (the editor's stage C, 2026-12-16: a whole-word rule lost "crying" and "winners", a
+    start-of-word rule brought "crystal", "crypto", "window" and "wine"). cry -> cries, cried, crying; win -> wins,
+    winning, winner, won; car -> cars, not card, care or caring. English spelling decides the endings: a word that
+    ends consonant-vowel-consonant doubles its last letter (winning), so "caring" cannot be a form of "car"."""
+    w, last = core, core[-1]
+    ends = [r"['\u2019]s", "s"]
+    whole = []
+    if last in "sxzo" or w.endswith(("ch", "sh")):
+        ends.append("es")
+    if len(w) >= 3:
+        if w.endswith("ee"):
+            ends.append("ing")                                       # see -> seeing (not seed, seer)
+        elif last == "e":
+            ends.append("d")                                         # use -> used
+            whole.append(re.escape(w[:-1]) + "ing")                  # use -> using
+        elif last == "y" and w[-2] not in _VOWELS:
+            ends.append("ing")                                       # cry -> crying
+            whole.append(re.escape(w[:-1]) + "(?:ies|ied)")          # cry -> cries, cried
+        elif last not in _VOWELS + "wxy" and w[-2] in _VOWELS and w[-3] not in _VOWELS:
+            ends.append(re.escape(last) + "(?:ing|ed)")              # win -> winning; hug -> hugged
+        else:
+            ends += ["ing", "ed"]                                    # ask -> asking, asked; pay -> paying
+    whole += [re.escape(x) for x in _EXTRA.get(w, "").split()]
+    # not the first half of a contraction: "won't" is not "won"
+    return r"\b(?:" + "|".join([re.escape(w) + "(?:" + "|".join(ends) + ")?"] + whole) + r")\b(?!['\u2019]t\b)"
 
 
 def _hit(text, alts, whole_short=False):
