@@ -1,6 +1,7 @@
-# Binrunner
+# Binrunner: MCP server for Avid Media Composer
 
-An assistant editor for Avid Media Composer on macOS, over MCP. Written by a working reality-TV editor.
+An assistant editor for Avid Media Composer on macOS, run by your AI agent over MCP. Written by a working
+reality-TV editor.
 
 **It runs the bins. You run the cut.**
 

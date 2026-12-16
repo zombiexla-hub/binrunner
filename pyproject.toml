@@ -1,7 +1,8 @@
 [project]
 name = "binrunner"
 version = "0.1.0"
-description = "An assistant editor for Avid Media Composer, over MCP. It runs the bins. You run the cut."
+description = "Binrunner: MCP server for Avid Media Composer. An assistant editor for your AI agent. It runs the bins. You run the cut."
+keywords = ["avid", "media-composer", "mcp", "mcp-server", "model-context-protocol", "video-editing", "post-production", "assistant-editor"]
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
