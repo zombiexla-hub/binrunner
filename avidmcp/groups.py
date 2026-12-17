@@ -76,7 +76,20 @@ def _items(c, bin_path, flag):
 
 
 def _activate_avid():
-    subprocess.run(["osascript", "-e", 'tell application "Avid Media Composer" to activate'], timeout=10)
+    """Bring Avid to the front. 2026-12-17: Avid can take over a minute to answer the 'activate'
+    Apple event (timed out at 10 s mid-run), while System Events sets frontmost in ~0.1 s. Use
+    System Events first; fall back to 'activate' only if that fails, and never raise on a timeout."""
+    try:
+        r = subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of process '
+                            '"AvidMediaComposer" to true'], timeout=10, capture_output=True)
+        ok = r.returncode == 0
+    except subprocess.TimeoutExpired:
+        ok = False
+    if not ok:
+        try:
+            subprocess.run(["osascript", "-e", 'tell application "Avid Media Composer" to activate'], timeout=10)
+        except subprocess.TimeoutExpired:
+            pass   # _fire_group / _dialog_key check the real state (frontmost, dialog up) and retry
     time.sleep(1.0)
 
 

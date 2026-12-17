@@ -9,6 +9,8 @@
   picture_search  plain words ("a city skyline at night"), words to avoid (not_words), or "more like this frame"
                   (like="<clip name>@<seconds>"). Neighbouring frames of one clip merge into one shot with a start and
                   an end. Below the floor (`picture_floor`) the answer is "nothing found", not the least bad frames.
+                  A second check (a SigLIP yes/no model on the top hits, `picture_check_*` settings) decides
+                  "found" vs "nothing found"; on nothing found the near misses come back as `closest`.
                   Writes a contact sheet for the editor to look at.
 
 Read-only for Avid: never touches a bin, a project folder or the NAS. The model runs on this machine; its file is
@@ -593,6 +595,19 @@ def search(project, query=None, not_words=None, like=None, who=None, where=None,
     if waiting or off:
         res["not_searched"] = "; ".join(x for x in (f"{waiting} source(s) not indexed yet (picture_index)" if waiting else "",
                                                      f"{off} with no local copy with picture" if off else "") if x)
+    if kept and query and not like and str(config.setting("picture_second_check", "on")).lower() not in ("off", "0", "false", "no"):
+        second_check(res, query)
+        if res.get("nothing_found"):
+            if write_sheet and res.get("closest"):
+                try:
+                    base = os.path.expanduser(config.setting("outputs", "~/Movies/Binrunner Outputs"))
+                    title = f'"{query}"   NOTHING FOUND - closest near misses ({res["second_check"]["model"]})'
+                    res["sheet"] = sheet(show, res["closest"], title, os.path.join(
+                        base, "picture_search", show, f"{slug(query)[:50] or 'search'}_NONE_{dt.datetime.now():%y%m%d-%H%M%S}.jpg"))
+                except Exception as e:
+                    res["sheet_error"] = f"{type(e).__name__}: {str(e)[:120]}"
+            return res
+        kept = res["hits"]
     if not kept:
         res["nothing_found"] = True
         res["best_below_floor"] = round(float(score.max()), 3) if len(score) else None
@@ -607,6 +622,90 @@ def search(project, query=None, not_words=None, like=None, who=None, where=None,
             res["sheet"] = sheet(show, kept, title, os.path.join(base, "picture_search", show, f"{name}_{dt.datetime.now():%y%m%d-%H%M%S}.jpg"))
         except Exception as e:
             res["sheet_error"] = f"{type(e).__name__}: {str(e)[:120]}"
+    return res
+
+
+# ---------- second check: is the thing really there? (2026-12-17) ----------
+# Stage C showed one score floor on the index model cannot tell "found" from "nothing found" (right frames down to
+# 0.195, wrong up to 0.323). A SigLIP model gives each (frame, words) pair its own yes/no probability, not a score
+# that only ranks. Run on the top hits only, it decides "found" vs "nothing found"; it never reorders or drops hits.
+# On the editor's 23 marked searches (ViT-SO400M-14-SigLIP-384): "nothing found" for church and astronaut (none right) and
+# for test / ski slope / scuba (his only keepers there were near misses: bridal shop, beach sand, a swimmer);
+# never for the 17 searches with real hits; the same answer for every setting from 0.01 to 0.1.
+_CHECK = {}
+
+
+def _check_cfg():
+    return (str(config.setting("picture_check_model", "ViT-SO400M-14-SigLIP-384")),
+            str(config.setting("picture_check_weights", "webli")),
+            float(config.setting("picture_check_floor", 0.03)),
+            int(config.setting("picture_check_first", 8)),
+            int(config.setting("picture_check_top", 24)))
+
+
+def _checker():
+    """(model, preprocess, tokenizer, device) loaded once per process, or None when switched off or not installed."""
+    name, weights, _, _, _ = _check_cfg()
+    if name.lower() in ("", "off", "none"):
+        return None
+    if name not in _CHECK:
+        try:
+            import open_clip, torch
+            dev = "mps" if torch.backends.mps.is_available() else "cpu"
+            m, _, pre = open_clip.create_model_and_transforms(name, pretrained=weights, device=dev)
+            m.eval()
+            _CHECK[name] = (m, pre, open_clip.get_tokenizer(name), dev)
+        except Exception as e:                           # missing extra (transformers) or no network for the first load
+            _CHECK[name] = ("error", f"{type(e).__name__}: {str(e)[:160]}")
+    v = _CHECK[name]
+    return None if v and v[0] == "error" else v
+
+
+def match_probs(query, thumbs):
+    """Probability per thumbnail that it shows `query` (SigLIP sigmoid). None when the check is off/unavailable."""
+    ck = _checker()
+    if ck is None or not thumbs:
+        return None
+    import torch
+    from PIL import Image
+    m, pre, tok, dev = ck
+    q = query.strip()
+    text = q if q.lower().startswith(("a photo", "a picture", "an image")) else "a photo of " + q
+    with torch.no_grad():
+        t = m.encode_text(tok([text]).to(dev)); t = t / t.norm(dim=-1, keepdim=True)
+        ims = torch.stack([pre(Image.open(p).convert("RGB")) for p in thumbs]).to(dev)
+        f = m.encode_image(ims); f = f / f.norm(dim=-1, keepdim=True)
+        p = torch.sigmoid(m.logit_scale.exp() * (f @ t[0]) + m.logit_bias)
+    return [float(x) for x in p.cpu()]
+
+
+def second_check(res, query):
+    """Annotate a search result in place: each checked hit gets `match`; if none reaches picture_check_floor the
+    answer becomes nothing_found, and the hits move to `closest` (near misses, for the editor to judge)."""
+    name, _, floor, first, top = _check_cfg()
+    hits = res.get("hits") or []
+    pool = [h for h in hits[:top] if h.get("thumb") and os.path.exists(h["thumb"])]
+    # top `first` hits, then the rest of the top `top` only when nothing passed (found searches stay fast)
+    looked = pool[:first]
+    probs = match_probs(query, [h["thumb"] for h in looked]) if looked else None
+    if probs is not None and max(probs) < floor and len(pool) > first:
+        more = match_probs(query, [h["thumb"] for h in pool[first:]])
+        if more is not None:
+            looked, probs = pool, probs + more
+    if probs is None:
+        why = (_CHECK.get(name) or ("", "switched off"))[1] if name in _CHECK or name.lower() in ("off", "none", "") else "no thumbnails"
+        res["second_check"] = {"ran": False, "why": why if isinstance(why, str) else "unavailable"}
+        return res
+    for h, p in zip(looked, probs):
+        h["match"] = round(p, 4)
+    best = max(probs)
+    res["second_check"] = {"ran": True, "model": name, "floor": floor, "checked": len(looked), "best": round(best, 4)}
+    if best < floor:
+        res["closest"] = hits[:8]
+        res["hits"], res["shown"] = [], 0
+        res["nothing_found"] = True
+        res["note"] = (f"Nothing that shows {query!r} (second check: best {best:.3f} < {floor:g}). "
+                       "'closest' lists the near misses, not matches.")
     return res
 
 

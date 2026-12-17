@@ -135,3 +135,46 @@ def test_search_like_a_frame(monkeypatch, tmp_path):
 def test_index_tool_refuses_an_unknown_stage_and_names_the_extra(monkeypatch, tmp_path):
     assert "unknown stage" in P.picture_index("SHOW", stage="go")["refused"]
     assert "binrunner[picture]" in P.NEED
+
+
+# ---- second check (2026-12-17): the yes/no model decides found vs nothing found, never reorders ----
+def _res(tmp_path, n):
+    hits = []
+    for i in range(n):
+        p = tmp_path / f"t{i}.jpg"; p.write_bytes(b"x")
+        hits.append({"clip": f"c{i}", "thumb": str(p)})
+    return {"hits": hits, "shown": n}
+
+
+def test_second_check_nothing_found_moves_hits_to_closest(tmp_path, monkeypatch):
+    from avidmcp import picture as P
+    monkeypatch.setattr(P, "match_probs", lambda q, thumbs: [0.001] * len(thumbs))
+    r = P.second_check(_res(tmp_path, 12), "an astronaut in space")
+    assert r["nothing_found"] and r["hits"] == [] and r["shown"] == 0
+    assert len(r["closest"]) == 8 and r["second_check"]["checked"] == 12      # first 8, then the rest
+
+
+def test_second_check_found_keeps_order_and_adds_match(tmp_path, monkeypatch):
+    from avidmcp import picture as P
+    calls = []
+    def fake(q, thumbs):
+        calls.append(len(thumbs)); return [0.01] * (len(thumbs) - 1) + [0.4]
+    monkeypatch.setattr(P, "match_probs", fake)
+    r = _res(tmp_path, 12); before = [h["clip"] for h in r["hits"]]
+    P.second_check(r, "a city skyline")
+    assert not r.get("nothing_found") and [h["clip"] for h in r["hits"]] == before
+    assert calls == [8] and r["hits"][7]["match"] == 0.4 and "match" not in r["hits"][8]
+
+
+def test_second_check_late_hit_saves_the_search(tmp_path, monkeypatch):
+    from avidmcp import picture as P
+    monkeypatch.setattr(P, "match_probs", lambda q, thumbs: [0.0] * (len(thumbs) - 1) + ([0.5] if len(thumbs) == 4 else [0.0]))
+    r = P.second_check(_res(tmp_path, 12), "a test")
+    assert not r.get("nothing_found") and len(r["hits"]) == 12
+
+
+def test_second_check_unavailable_changes_nothing(tmp_path, monkeypatch):
+    from avidmcp import picture as P
+    monkeypatch.setattr(P, "match_probs", lambda q, thumbs: None)
+    r = P.second_check(_res(tmp_path, 5), "a church")
+    assert r["second_check"]["ran"] is False and len(r["hits"]) == 5 and not r.get("nothing_found")
