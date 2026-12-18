@@ -47,7 +47,7 @@ confirmed by you in the client, and checked by reading the saved bin back.
 - Python 3.11+
 - `ffmpeg` / `ffprobe` on PATH (`brew install ffmpeg`) for audio sync, exports and media prep.
 - Optional: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli` + a ggml model) for `transcribe`.
-- Optional: `pip install 'binrunner[picture]'` (PyTorch + open_clip, about 900 MB) for `picture_index` and `picture_search`.
+- Optional: `pip install 'binrunner[picture]'` (PyTorch + open_clip, about 900 MB) for `picture_index`, `picture_search` and `sound_tags`.
 
 ## Install
 ```sh
@@ -130,6 +130,8 @@ review) and **BR Master** (your delivery codec, no burn).
 | `speech_index` | Makes all footage searchable by what is said: every clip with audio, grouped by its original source file, transcribed in the background. Interviews already transcribed are reused. |
 | `speakers` | Tells the cast member from the interviewer in each interview by voice (local model), so pulls, string-outs and searches drop interviewer lines. Needs `pip install sherpa-onnx soundfile` and a speaker embedding model. |
 | `speech_search` | Find any spoken line in the interviews and the indexed footage: clip, bins, time into the clip, the line and the lines around it. A word of up to 3 letters finds itself and its own forms ("mom" is not "moment", "cry" finds "crying" and not "crystal"); `cry*` matches the start of a word. A single word skips set phrases ("oh my god", "mind your business"); quote the phrase to find them. Sung lyrics are left out; words over music that may be talk or a record's vocals are kept, marked `over_music` and listed after clean speech. |
+| `voice_split` | Interview lines that hold both voices (the question running into the answer) are cut at the voice change, so searches and pulls read only the cast member's words. Also finds where the camera and light set-up talk ends. Needs `speakers`. |
+| `sound_tags` | Scores every transcript line as speech, singing or music with a local classifier, so `speech_search` can leave out sung lyrics and mark words over music. Needs `pip install 'binrunner[picture]'`. |
 | `picture_index` | Makes all footage searchable by what is in the picture: every clip with picture, grouped by its original source file, sampled and embedded by a local model in the background. Needs `pip install 'binrunner[picture]'`. |
 | `picture_search` | Find shots by plain words ("a city skyline at night"), with words to avoid, or more like one frame. Returns clip, bins, start and end, and a contact sheet to look at. Says "nothing found" when nothing fits. |
 | `seq_check` | Avid's own sequence rules, checked offline: what Media Composer's Console checker would report, before a broken sequence crashes a bin. |
