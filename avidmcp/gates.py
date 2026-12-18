@@ -3,7 +3,7 @@ asked to confirm, built from the tool's own plan (see confirm.py for the mechani
 
 Each function here is a resolver for that tool's `confirmed` parameter; its arguments are the tool's own, by name.
 Not gated on purpose: prep_media (new media files outside any project), output and turnover_package (exports),
-transcribe / speech_index / speakers (background jobs that never touch a bin).
+transcribe / speech_index / speakers / voice_split / sound_tags (background jobs that never touch a bin).
 """
 import datetime as _dt
 import hashlib

@@ -57,7 +57,7 @@ def is_iv(segs, labels, i):
     """Is segment i the interviewer? The voice decides when it is labelled; the wording test is the fallback
     (no labels, a segment too short to tell, or both voices in one segment)."""
     l = labels[i] if labels else None
-    if l == "iv":
+    if l in ("iv", "setup"):                  # 'setup' = crew / camera talk before the interview (voicesplit)
         return True
     if l == "cast":
         return False
@@ -198,7 +198,8 @@ def search(project, query, who=None, context_s=1.0, window=1, max_bites=40):
         if not _cast_match(who, iv, b):
             continue
         hit_idx = set()
-        labels = speaker_labels(name, iv, len(segs))
+        from . import voicesplit                  # lines holding both voices -> cast / interviewer pieces (2026-12-17)
+        segs, labels = voicesplit.view(name, iv, segs)
         for i in range(len(segs)):
             if is_iv(segs, labels, i):
                 continue                      # the interviewer echoing the word is not a bite

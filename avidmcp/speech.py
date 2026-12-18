@@ -413,8 +413,8 @@ def _same_take(a, b):
     return small >= SAME_TAKE_MIN and n >= SAME_TAKE_SHARE * small
 
 
-def search(project, query, who=None, where="all", max_hits=40):
-    """where = all | interviews | footage."""
+def search(project, query, who=None, where="all", max_hits=40, include_sung=False):
+    """where = all | interviews | footage. Sung lines (sound_tags) are left out unless include_sung."""
     show = _show(project)
     alts = pullmod._terms(query)
     if not alts:
@@ -449,18 +449,35 @@ def search(project, query, who=None, where="all", max_hits=40):
     hits = []
     idiom = _idioms()
     n_idiom = 0
+    n_sung = 0
+    from . import soundtags
+    tagged = 0
     for kind, sid, clip, bins, segs in srcs:
-        labels = pullmod.speaker_labels(show, sid, len(segs)) if kind == "interview" else None
+        labels = None
+        if kind == "interview":
+            from . import voicesplit              # lines holding both voices -> cast / interviewer pieces (2026-12-17)
+            segs, labels = voicesplit.view(show, sid, segs)
         skip = (lambda i, segs=segs, labels=labels: pullmod.is_iv(segs, labels, i)) if kind == "interview" else None
         runs = _runs(segs, alts, skip=skip, idiom=idiom)
         if idiom:
             n_idiom += max(0, len(_runs(segs, alts, skip=skip)) - len(runs))
+        n_src = len(pullmod.load_transcripts(show).get(sid, [])) if kind == "interview" else len(segs)
+        tags = soundtags.tags_for(show, sid, n_src)
+        tagged += tags is not None
         for lo, hi in runs:
             text = " ".join(x["text"] for x in segs[lo:hi + 1])
+            lt = [tags[segs[x].get("src_i", x)] for x in range(lo, hi + 1)] if tags else []
+            lt = [t for t in lt if t]
+            is_sung = bool(lt) and sum(soundtags.sung(t) for t in lt) * 2 >= len(lt)
+            if is_sung and not include_sung:
+                n_sung += 1
+                continue
+            is_over = not is_sung and bool(lt) and sum(soundtags.sung(t) or soundtags.over_music(t) for t in lt) * 2 >= len(lt)
             hits.append({"kind": kind, "clip": clip, "source": sid, "bins": bins[:3], "t_start": segs[lo]["t_start"], "t_end": segs[hi]["t_end"],
                          "at": pullmod._hms(segs[lo]["t_start"]), "text": text,
                          "before": segs[lo - 1]["text"] if lo else "", "after": segs[hi + 1]["text"] if hi + 1 < len(segs) else "",
-                         "score": _score(text, alts, idiom)})
+                         "score": _score(text, alts, idiom), **({"sung": True} if is_sung else {}),
+                         **({"over_music": True} if is_over else {})})
     # the same line in two copies of one recording (an interview, its raw call file, its audio-only file): once
     hits.sort(key=lambda h: (h["kind"] != "interview", h["clip"], h["t_start"]))
     kept, seen = [], {}
@@ -481,7 +498,8 @@ def search(project, query, who=None, where="all", max_hits=40):
     for h in kept:
         h.pop("_sh", None)
     total = len(kept)
-    kept.sort(key=lambda h: (-h["score"][0], -h["score"][1], h["kind"] != "interview", h["clip"], h["t_start"]))
+    # words over music (talk or a record's vocals, not told apart) come after clean speech with the same terms found
+    kept.sort(key=lambda h: (-h["score"][0], bool(h.get("over_music")), -h["score"][1], h["kind"] != "interview", h["clip"], h["t_start"]))
     kept = kept[:max_hits]
     for h in kept:
         h.pop("score", None)
@@ -490,6 +508,14 @@ def search(project, query, who=None, where="all", max_hits=40):
     if n_idiom:
         res["left_out"] = (f"{n_idiom} line(s) where the word is only part of a set phrase (\"oh my god\", \"mind your business\"); "
                            "put the phrase in quotes to find them")
+    if n_sung:
+        res["left_out_sung"] = f"{n_sung} sung line(s) (lyrics, not speech); include_sung=True shows them"
+    n_over = sum(1 for h in kept if h.get("over_music"))
+    if n_over:
+        res["over_music"] = (f"{n_over} hit(s) are words over music (talk or a record's vocals, not told apart): "
+                             "marked over_music and listed after clean speech")
+    if not tagged:
+        res["sound_tags"] = "none yet: sung lyrics are not told apart (run sound_tags)"
     if where != "interviews" and (n_wait or n_off):
         res["not_searched"] = "; ".join(x for x in (
             f"{n_wait} footage source(s) not indexed yet (speech_index)" if n_wait else "",

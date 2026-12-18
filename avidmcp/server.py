@@ -415,6 +415,26 @@ def speakers(project: str, stage: str = "plan", only: str | None = None, redo: b
     return run(project, stage, only, redo)
 
 
+@mcp.tool(description="Voice split (read-only for Avid): interview lines that hold BOTH voices (labelled 'mixed' by "
+                      "`speakers`, e.g. the cast member's last words + the interviewer's next question, or camera set-up "
+                      "talk) are listened to again: whisper.cpp word times + short voice windows compared with the "
+                      "interview's cast / interviewer voice prints cut each line where the voice changes. `pull` and "
+                      "`speech_search` then search only the cast member's pieces. stage='plan' (default) | 'start' "
+                      "(background, resumable) | 'status'.")
+def voice_split(project: str, stage: str = "plan", only: str | None = None, redo: bool = False) -> dict:
+    from .voicesplit import voice_split as run
+    return run(project, stage, only, redo)
+
+
+@mcp.tool(description="Sound tags (read-only for Avid): every transcript line speech_search reads gets speech / singing / "
+                      "music scores from a local AudioSet classifier (AST; needs the [picture] extra), once, stored per "
+                      "transcript. speech_search uses them to leave out sung lyrics. stage='plan' (default) | 'start' "
+                      "(background, resumable) | 'status'.")
+def sound_tags(project: str, stage: str = "plan", only: str | None = None, redo: bool = False) -> dict:
+    from .soundtags import sound_tags as run
+    return run(project, stage, only, redo)
+
+
 @mcp.tool(description="Speech index (read-only for Avid): makes ALL of a project's footage searchable by what is said, not "
                       "only the interviews. Every clip with audio (b-roll, social, stock, archive) is grouped by its original "
                       "source file, so a master, its transcodes and its consolidated pieces count once; the longest playable "
@@ -435,10 +455,15 @@ def speech_index(project: str, stage: str = "plan", only: str | None = None, lim
                       "its own forms (\"mom\" finds mom, moms, mom's, not moment; \"cry\" finds crying, not crystal); add * "
                       "for the start of a word (\"cry*\"). A single word does not match inside a set phrase (\"god\" skips "
                       "\"oh my god\", \"business\" skips \"mind your business\"); `left_out` counts those and a quoted phrase "
-                      "finds them. Says how much footage is not indexed yet.")
-def speech_search(project: str, query: str, who: str | None = None, where: str = "all", max_hits: int = 40) -> dict:
+                      "finds them. Interview lines holding both voices are split by `voice_split` (only the cast "
+                      "member's words are searched) and the camera / light set-up talk before an interview starts is left "
+                      "out. Sung lines (lyrics, from `sound_tags`) are left out unless include_sung=True; `left_out_sung` "
+                      "counts them. Words over music that may be talk or a record's vocals are kept, marked "
+                      "`over_music` and listed after clean speech. Says how much footage is not indexed yet.")
+def speech_search(project: str, query: str, who: str | None = None, where: str = "all", max_hits: int = 40,
+                  include_sung: bool = False) -> dict:
     from .speech import search as run
-    return run(project, query, who, where, max_hits)
+    return run(project, query, who, where, max_hits, include_sung)
 
 
 @mcp.tool(description="Picture index (read-only for Avid): makes a project's footage searchable by what is IN the picture. "

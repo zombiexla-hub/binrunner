@@ -191,3 +191,19 @@ def test_one_recording_transcribed_twice_is_one_hit(monkeypatch, tmp_path):
     assert not S._same_take(S._shingles("a b c d"), S._shingles("a b c d"))               # too short to call a copy
     two = S._shingles(S._norm(a)), S._shingles(S._norm("completely different words about the lake house and the dock and the boat we bought last summer"))
     assert not S._same_take(*two)
+
+
+def test_words_over_music_are_kept_marked_and_listed_after_clean_speech(monkeypatch, tmp_path):
+    from avidmcp import soundtags as st
+    _fixture(monkeypatch, tmp_path)
+    clean = {"speech": 0.8, "singing": 0.0, "music": 0.1}
+    over = {"speech": 0.24, "singing": 0.02, "music": 0.57}
+    lyric = {"speech": 0.01, "singing": 0.16, "music": 0.96}
+    tags = {"party-22222222": [over, over, clean]}
+    monkeypatch.setattr(st, "tags_for", lambda show, stem, n=None: tags.get(stem, [clean] * (n or 1)))
+    r = S.search("SHOW", "lake", where="footage")
+    assert [(h["clip"], bool(h.get("over_music"))) for h in r["hits"]] == [("raw call.mp4", False), ("party", True)]
+    assert "over music" in r["over_music"] and "left_out_sung" not in r
+    tags["party-22222222"] = [lyric, lyric, clean]
+    r = S.search("SHOW", "lake", where="footage")
+    assert [h["clip"] for h in r["hits"]] == ["raw call.mp4"] and r["left_out_sung"].startswith("1 sung") and "over_music" not in r
