@@ -32,8 +32,9 @@ project files. Avid does not document or support this use; see [COMPATIBILITY.md
 
 **Does my footage leave my machine?** Binrunner does not upload media, bins or transcripts. Transcription and the
 speaker model run locally, and so does the picture model. Two things go online: `music_registry` asks YouTube for the
-public title of a video ID it finds in a music file name, and the first `picture_index` run downloads its model file
-(about 600 MB) from Hugging Face. What your MCP client (the AI you connect) does with tool results is up to that client.
+public title of a video ID it finds in a music file name, and the local models are
+downloaded from Hugging Face the first time they are used: `picture_index` (about 600 MB), the `picture_search`
+second check (about 3.5 GB) and `sound_tags`. What your MCP client (the AI you connect) does with tool results is up to that client.
 
 **Will it change my show?** Not unless you set up a sandbox copy and say `apply`. Every write is planned first,
 confirmed by you in the client, and checked by reading the saved bin back.
