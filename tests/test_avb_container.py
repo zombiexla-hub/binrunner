@@ -91,8 +91,8 @@ def test_sidecar_copy():
     if sys.platform != "darwin":
         return
     a, b = _tmp(build()), _tmp(build())
-    subprocess.run(["xattr", "-w", "BINSTATE_RSRC", "view-state-bytes", a], check=True)
-    subprocess.run(["xattr", "-wx", "com.apple.FinderInfo", (b"ATobATve" + b"\0" * 24).hex(), a], check=True)
+    subprocess.run(["/usr/bin/xattr", "-w", "BINSTATE_RSRC", "view-state-bytes", a], check=True)
+    subprocess.run(["/usr/bin/xattr", "-wx", "com.apple.FinderInfo", (b"ATobATve" + b"\0" * 24).hex(), a], check=True)
     assert C.sidecar(b) == {}
     got = C.copy_sidecar(a, b)
     assert got == {"BINSTATE_RSRC": 16, "com.apple.FinderInfo": 32}, got
