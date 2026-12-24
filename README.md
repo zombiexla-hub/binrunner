@@ -1,14 +1,23 @@
 # Binrunner: MCP server for Avid Media Composer
 
-An assistant editor for Avid Media Composer on macOS, run by your AI agent over MCP. Written by a working
-reality-TV editor at [LionRose](https://lionrose.ai).
+**Assistant editor. Junior editor. Mastering expert.** An AI editor for Avid Media Composer on macOS, run by your AI
+agent over MCP. Written by a working reality-TV editor at [LionRose](https://lionrose.ai).
 
-**It runs the bins. You run the cut.** Product page: [lionrose.ai/p-binrunner](https://lionrose.ai/p-binrunner.html)
+**Every job in the bay, cut your way.** Product page: [lionrose.ai/p-binrunner](https://lionrose.ai/p-binrunner.html)
 
-Binrunner gives an AI agent (Claude, or any MCP client) the jobs an assistant editor does around a Media Composer
-project: morning dailies checks, media audits, bin hygiene, pulls, versioning cuts, notes onto locators, exports,
-cue sheets, legal logs, conform checks, turnover packages, online cleanup, bite ledgers. It reads Avid's own bin
-files directly and uses Media Composer's local API when Avid is open.
+Binrunner gives Claude, or any MCP client, the work of an assistant editor and a junior editor:
+
+- **Transcription.** Interviews become searchable text on your own Mac.
+- **Image recognition.** Describe a shot and it finds it, b-roll included.
+- **Selects and rough assemblies.** It pulls bites by topic, or builds a sequence in Avid from your paper cut.
+- **Online and mastering.** It cleans up the online copy, checks the conform, preps the sound turnover and exports the master.
+- **The assistant editor's list.** Dailies checks, group clips, versions, notes onto locators, cue sheets, legal logs.
+
+It already follows your house rules, from naming to track layout. **Coming next, not built yet:** training it on your own
+cuts so it learns to edit the way you edit, then full rough cuts, and in time every job in the edit bay. You bring the
+sensibilities. It brings the hours.
+
+It reads Avid's own bin files directly and uses Media Composer's local API when Avid is open.
 
 > **Before anything else: duplicate your project.** Binrunner edits bins. Let it work on a duplicate of your show, never on
 > the show itself: [how to set that up](#work-on-a-duplicate-of-your-project). Until you name a duplicate it can only read.

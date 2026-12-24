@@ -41,7 +41,7 @@ except Exception:
 mcp = MCPServer(
     name="binrunner",
     version=__version__,
-    instructions=("Binrunner is an assistant editor for Avid Media Composer. Read tools never change a bin. "
+    instructions=("Binrunner is an assistant editor and junior editor for Avid Media Composer. Read tools never change a bin. "
                   "Tools with an `apply` flag return a plan unless apply=true; show the plan to the editor "
                   "before applying. A call that changes a project asks the editor to confirm in the client first "
                   "when the client can ask; if the editor declines, do not retry unless asked. Writes happen only in a configured duplicate project. Project and bin names "
