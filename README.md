@@ -3,7 +3,9 @@
 **Assistant editor. Junior editor. Mastering expert.** An AI editor for Avid Media Composer on macOS, run by your AI
 agent over MCP. Written by a working reality-TV editor at [LionRose](https://lionrose.ai).
 
-**Every job in the bay, cut your way.** Product page: [lionrose.ai/p-binrunner](https://lionrose.ai/p-binrunner.html)
+**Every job in the bay, cut your way.** Product page and 30-second demo: [lionrose.ai/p-binrunner](https://lionrose.ai/p-binrunner.html)
+
+[![Watch the 30-second Binrunner demo](https://lionrose.ai/products/video/binrunner-demo.jpg)](https://lionrose.ai/p-binrunner.html#watch)
 
 Binrunner gives Claude, or any MCP client, the work of an assistant editor and a junior editor:
 
