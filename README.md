@@ -3,7 +3,7 @@
 An assistant editor for Avid Media Composer on macOS, run by your AI agent over MCP. Written by a working
 reality-TV editor at [LionRose](https://lionrose.ai).
 
-**It runs the bins. You run the cut.** Product page and 69-second demo: [lionrose.ai/p-binrunner](https://lionrose.ai/p-binrunner.html)
+**It runs the bins. You run the cut.** Product page: [lionrose.ai/p-binrunner](https://lionrose.ai/p-binrunner.html)
 
 Binrunner gives an AI agent (Claude, or any MCP client) the jobs an assistant editor does around a Media Composer
 project: morning dailies checks, media audits, bin hygiene, pulls, versioning cuts, notes onto locators, exports,
