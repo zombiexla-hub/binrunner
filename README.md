@@ -13,7 +13,7 @@ Binrunner gives Claude, or any MCP client, the work of an assistant editor and a
 - **Online and mastering.** It cleans up the online copy, checks the conform, preps the sound turnover and exports the master.
 - **The assistant editor's list.** Dailies checks, group clips, versions, notes onto locators, cue sheets, legal logs.
 
-It already follows your house rules, from naming to track layout. **Coming next, not built yet:** training it on your own
+It already follows your house rules, from naming to track layout. **Coming soon:** training it on your own
 cuts so it learns to edit the way you edit, then full rough cuts, and in time every job in the edit bay. You bring the
 sensibilities. It brings the hours.
 
