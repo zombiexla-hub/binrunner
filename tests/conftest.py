@@ -1,4 +1,4 @@
-"""Test settings: never read the developer's real ~/.binrunner/config.yaml; name the test sandbox and the
+"""Test settings: never read the developer's real ~/.binrunner/config.yaml; name the test duplicate and the
 test network share explicitly (the product default for write_projects is empty)."""
 import os
 

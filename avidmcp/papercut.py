@@ -58,9 +58,13 @@ def _root(mobs, m, depth=0):
     return str(m.mob_id)
 
 
-def resolve(items, plan, prefer_suffix=".new.01"):
+USED = (("picture", 1), ("sound", 1), ("sound", 2))         # what every bite is cut from
+
+
+def resolve(items, plan, prefer_suffix=".new.01", rate=None):
     """Map each plan row's interview name to ONE master. Prefer the managed transcode (<name>.new.01); if the
-    names differ, pair through the shared root source mob. Returns (rows, problems)."""
+    names differ, pair through the shared root source mob. `rate`: the sequence's edit rate; a master that runs at
+    another one is a problem (its frame numbers mean something else). Returns (rows, problems)."""
     mobs = {str(i.mob.mob_id): i.mob for i in items}
     masters = [m for m in mobs.values() if m.mob_type == "MasterMob" and any(t.media_kind == "picture" for t in m.tracks)]
     by_name, by_root = {}, {}
@@ -88,12 +92,18 @@ def resolve(items, plan, prefer_suffix=".new.01"):
         if pick is None:
             problems.append({"row": n, "interview": nm, "problem": "no single master for this name"})
             continue
-        mlen = max(int(t.component.length) for t in pick.tracks)
+        used = {(t.media_kind, t.index): t.component for t in pick.tracks if (t.media_kind, t.index) in USED}
+        if len(used) < len(USED) or any(c is None for c in used.values()):
+            problems.append({"row": n, "interview": nm, "problem": "master lacks V1, A1 or A2"})
+            continue
+        off = {float(c.edit_rate) for c in used.values()} - ({float(rate)} if rate is not None else set())
+        if off and (rate is not None or len(off) > 1):
+            problems.append({"row": n, "interview": nm, "problem": f"master runs at {sorted(off)}, the sequence at "
+                             f"{float(rate) if rate is not None else 'one rate'}"})
+            continue
+        mlen = min(int(c.length) for c in used.values())     # the shortest of them: past its end there is no media
         if r["in_f"] < 0 or r["in_f"] + r["len"] > mlen or r["len"] <= 0:
             problems.append({"row": n, "interview": nm, "problem": f"range {r['in_f']}+{r['len']} outside master length {mlen}"})
-            continue
-        if not {("sound", 1), ("sound", 2)} <= {(t.media_kind, t.index) for t in pick.tracks}:
-            problems.append({"row": n, "interview": nm, "problem": "master lacks A1/A2"})
             continue
         rows.append({**r, "row": n, "master": pick, "master_name": pick.name, "via": how})
     return rows, problems
@@ -136,16 +146,17 @@ def build(source_bin, plan, out_path, name, template="INTERVIEWS_STRINGOUT", tem
     if os.path.exists(out_path):
         raise FileExistsError(out_path)
     now = datetime.datetime.now().replace(microsecond=0)
+    _KEEP.clear()                       # nothing of an earlier build that failed may reach this file
     with avb.open(source_bin) as f, (avb.open(template_bin) if template_bin else contextlib.nullcontext()) as tf:
         items = list(f.content.items)
         t_items = list(tf.content.items) if tf is not None else items
-        rows, problems = resolve(items, plan)
-        if problems:
-            return {"ok": False, "problems": problems, "resolved": len(rows), "rows": len(plan)}
         mobs = {str(i.mob.mob_id): i.mob for i in items}
         tm = next((i.mob for i in t_items if i.mob.name == template and i.mob.mob_type == "CompositionMob"), None)
         if tm is None:
             return {"ok": False, "problems": [{"problem": f"template sequence {template!r} not in {os.path.basename(template_bin or source_bin)}"}]}
+        rows, problems = resolve(items, plan, rate=tm.edit_rate)
+        if problems:
+            return {"ok": False, "problems": problems, "resolved": len(rows), "rows": len(plan)}
         g = AVBFile()
         gb = _keep(g.content)
         # hidden copies of every mob the plan reaches, once each

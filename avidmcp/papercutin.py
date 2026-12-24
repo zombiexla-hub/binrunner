@@ -6,7 +6,7 @@ from the words (quotecut), the bin is written offline (papercut.build, spike P1)
   stage="plan"     listen to the source audio, place every in and out, write plan + report + markers to
                    ~/.binrunner/reports/<project>/papercut_<stamp>/. Writes nothing to any project.
   stage="build"    apply=true: write the string-out as a NEW bin `_BINRUNNER/BR PAPERCUT <YYMMDD>[.n]` in a
-                   write-sandbox project. Avid must be closed (a bin file is placed in the project folder).
+                   duplicate project. Avid must be closed (a bin file is placed in the project folder).
   stage="markers"  apply=true: with that project open in Avid and idle, put one Blue "cut in here" marker per
                    bite on its first quoted word, then close the bin so Avid saves it.
 
@@ -97,10 +97,18 @@ KINDS = {"papercut": ("paper_cut_in", "BR PAPERCUT"), "stringout": ("stringout",
 
 
 def _latest_run(pname, kind="papercut"):
-    runs = sorted(glob.glob(os.path.join(REPORT_DIR, pname, kind + "_*", "plan.json")))
+    runs = sorted(glob.glob(os.path.join(glob.escape(os.path.join(REPORT_DIR, pname)), kind + "_*", "plan.json")))
     if not runs:
         raise FileNotFoundError(f"no {KINDS[kind][0]} plan for this project yet: run stage='plan' first")
     return os.path.dirname(runs[-1])
+
+
+def _source_sig(snap, interviews, sfx):
+    """What the plan depends on in the interview bin: the masters, their lengths and their media. Avid re-saves bins all
+    the time, so the file itself is no measure."""
+    rows = sorted([i["mob_id"], i["name"], i.get("length"), sorted(m.get("path") or "" for m in i.get("media") or [])]
+                  for i in snap["items"] if i["kind"] == "clip" and base_name(i["name"], sfx) in interviews)
+    return hashlib.sha256(json.dumps(rows, default=str).encode()).hexdigest()
 
 
 def _sha(path):
@@ -138,7 +146,7 @@ def plan(project, plan_file=None, tsv=None, source=None, max_lead=qc.MAX_LEAD, f
         json.dump(res[k], open(os.path.join(out, k + ".json"), "w"), indent=1)
     meta = {"when": dt.datetime.now().isoformat(timespec="seconds"), "project": pname, "kind": kind, "plan_file": plan_file,
             "plan_sha256": _sha(plan_file) if plan_file else None, "fps": fps, "source_bin": os.path.relpath(src, root),
-            "max_lead_s": max_lead, "summary": res["summary"], "problems": res["problems"], **(extra or {})}
+            "source_sig": _source_sig(snap, interviews, sfx), "max_lead_s": max_lead, "summary": res["summary"], "problems": res["problems"], **(extra or {})}
     json.dump(meta, open(os.path.join(out, "run.json"), "w"), indent=1)
     s = res["summary"]
     store.log_run(store.connect(), tool, pname, t0, not res["problems"],
@@ -154,7 +162,7 @@ def build(project, name="PAPERCUT", run=None, source=None, apply=False, kind="pa
     t0 = time.time()
     root = proj.find_project(project)
     pname = guard.project_name(root)
-    run = os.path.expanduser(run) if run else _latest_run(pname, kind)
+    run = os.path.join(REPORT_DIR, pname, os.path.expanduser(run)) if run else _latest_run(pname, kind)
     meta = json.load(open(os.path.join(run, "run.json")))
     kind = meta.get("kind", kind)
     tool, prefix = KINDS[kind]
@@ -172,14 +180,19 @@ def build(project, name="PAPERCUT", run=None, source=None, apply=False, kind="pa
             "frames": sum(r["len"] for r in rows)}
     if not apply:
         return {**todo, "applied": False, "next": "apply=true writes this bin (Avid must be closed)"}
-    if pname not in guard.write_projects():
-        raise guard.WriteRefused(f"{pname!r} is not a write sandbox {guard.write_projects()}")
+    if not guard.may_write(root):
+        raise guard.WriteRefused(guard.why_not(root))
     if sense.avid_running():
         raise guard.WriteRefused("Avid is running: quit Avid first (the string-out is placed as a new bin file)")
     why = ac.refuse_target(root, dest)
     if why:
         raise guard.WriteRefused(why)
     src = proj.resolve_bin(project, source) if source else os.path.join(root, meta["source_bin"])
+    if meta.get("source_sig"):
+        now = _source_sig(binread.read_bin(src, with_media=True).to_dict(), sorted({r["interview"] for r in rows}),
+                          _config(pname)["generation_suffixes"])
+        if now != meta["source_sig"]:
+            return {"ok": False, "stage": "build", "refused": "the interview clips changed since this plan was made: run stage='plan' again"}
     tbin = os.path.expanduser(config.setting("stringout_template_bin", "") or "") or None
     tname = config.setting("stringout_template", "STRINGOUT_TEMPLATE")
     work = tempfile.mkdtemp(prefix="papercut-", dir=os.path.expanduser("~/.binrunner"))
@@ -192,15 +205,23 @@ def build(project, name="PAPERCUT", run=None, source=None, apply=False, kind="pa
             return {"ok": False, "stage": "build", "refused": "build or verify failed", "detail": {k: v for k, v in rec.items() if k not in ("masters", "via")}}
         uid = ac.bin_uid(tmp_out)
         clash = [os.path.relpath(os.path.join(dp, fn), root) for dp, _d, fs in os.walk(root) for fn in fs
-                 if fn.endswith(".avb") and not fn.startswith("._") and ac.bin_uid(os.path.join(dp, fn)) == uid]
+                 if fn.endswith(".avb") and not fn.startswith("._") and os.path.relpath(dp, root).split(os.sep)[0] != "Trash" and ac.bin_uid(os.path.join(dp, fn)) == uid]
         if clash:
             return {"ok": False, "stage": "build", "refused": f"bin UID clash with {clash}"}
         h = _sha(tmp_out)
         with writer.job(tool, pname):
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.move(tmp_out, dest)
-        ac.copy_type_only(dest)
-        ok = _sha(dest) == h and bool(ac.check(dest).get("ok")) and not ac.refuse_target(root, dest)
+            if sense.avid_running():                                 # the build took a while: look again right before
+                raise guard.WriteRefused("Avid was started during the build: quit it and run stage='build' again")
+            try:
+                ac.put_file(tmp_out, dest)
+            except FileExistsError:
+                raise guard.WriteRefused(f"{os.path.relpath(dest, root)} appeared during the build; nothing was replaced")
+            ok = _sha(dest) == h and bool(ac.check(dest).get("ok")) and not ac.refuse_target(root, dest)
+            if not ok:                                               # it is ours and a moment old: take it out again
+                bad = os.path.join(run, "failed_" + bin_name)
+                shutil.move(dest, bad)
+                return {**todo, "ok": False, "applied": False, "refused": f"the bin did not pass its checks in place; it was moved to {bad}"}
     finally:
         shutil.rmtree(work, ignore_errors=True)
     markers = json.load(open(os.path.join(run, "markers.json")))
@@ -217,7 +238,7 @@ def markers(project, run=None, apply=False, keep_open=False, kind="papercut"):
     t0 = time.time()
     root = proj.find_project(project)
     pname = guard.project_name(root)
-    run = os.path.expanduser(run) if run else _latest_run(pname, kind)
+    run = os.path.join(REPORT_DIR, pname, os.path.expanduser(run)) if run else _latest_run(pname, kind)
     tool = KINDS[json.load(open(os.path.join(run, "run.json"))).get("kind", kind)][0]
     rp = os.path.join(run, "receipt.json")
     if not os.path.exists(rp):
@@ -228,51 +249,49 @@ def markers(project, run=None, apply=False, keep_open=False, kind="papercut"):
                 "next": f"apply=true with {pname} open in Avid and idle"}
     from .mcapi import MCAPI
     from .mobid import api_id
-    c = MCAPI(timeout=20.0)
-    open_path = guard.check_write(c)
-    if guard.project_name(open_path) != pname:
-        raise guard.WriteRefused(f"Avid has {guard.project_name(open_path)!r} open, not {pname!r}")
+    from .livebins import LiveBinError, Session
     dest, mob = rec["dest"], api_id(rec["mob_id"])
     if not os.path.exists(dest):
         return {"ok": False, "stage": "markers", "refused": f"{rec['bin']} is no longer there"}
-
-    def got():
-        return [x for body in c.stream("GetMarkers", {"mob_id": mob}) for x in (body.get("info") or body.get("markers") or [])]
     out = {"stage": "markers", "applied": True, "bin": rec["bin"], "sequence": rec["sequence"], "planned": len(marks)}
-    with writer.job(tool, pname):
-        wins = {w.get("name") for w in c.call("GetListOfWindows", {}).get("body", {}).get("windows", [])}
-        opened = False
-        if os.path.splitext(os.path.basename(dest))[0] not in wins:
-            c.call("OpenBin", {"bin_path": dest, "read_only": False})
-            time.sleep(3.0)
-            opened = True
-        have = {m.get("comment") for m in got()}
-        todo = [m for m in marks if m["comment"] not in have]
-        info = lambda m: {"name": "Binrunner", "user": "Binrunner", "track_label": {"type": "TRACKTYPE_PICTURE", "number": 1},
-                          "offset": m["frame"], "length": 1, "comment": m["comment"], "color": m["color"]}
-        failed = []
-        for k in range(0, len(todo), 20):
-            try:
-                c.call("AddMarkers", {"mob_id": mob, "info": [info(m) for m in todo[k:k + 20]]})
-            except Exception:                                 # one bad marker must not lose the batch: add them singly
-                for m in todo[k:k + 20]:
+    want = {(m["frame"], m["comment"]) for m in marks}
+    info = lambda m: {"name": "Binrunner", "user": "Binrunner", "track_label": {"type": "TRACKTYPE_PICTURE", "number": 1},
+                      "offset": m["frame"], "length": 1, "comment": m["comment"], "color": m["color"]}
+    try:
+        with writer.job(tool, pname):
+            c = MCAPI(timeout=20.0)
+            got = lambda: {(int(x.get("offset", -1)), x.get("comment")) for body in c.stream("GetMarkers", {"mob_id": mob})
+                           for x in (body.get("info") or body.get("markers") or [])}
+            with Session(c, root, tool, [dest], steady=True) as s:
+                out["backup"] = s.backup
+                s.open(dest)
+                have = got()
+                todo = [m for m in marks if (m["frame"], m["comment"]) not in have]
+                failed = []
+                for k in range(0, len(todo), 20):
                     try:
-                        c.call("AddMarkers", {"mob_id": mob, "info": [info(m)]})
-                    except Exception as e:
-                        failed.append({"comment": m["comment"][:40], "error": f"{type(e).__name__}: {str(e)[:80]}"})
-            time.sleep(1.0)
-        if failed:
-            out["failed"] = failed[:20]
-        mine = {(int(m.get("offset", -1)), m.get("comment")) for m in got()}
-        out.update(added=len(todo), missing=len({(m["frame"], m["comment"]) for m in marks} - mine))
-        if opened and not keep_open:
-            try:
-                c.call("CloseBin", {"bin_path": dest})
-                time.sleep(2.0)
-                out["closed"] = True
-            except Exception as e:
-                out["close_note"] = type(e).__name__
-    out["ok"] = out["missing"] == 0
+                        s.change("AddMarkers", {"mob_id": mob, "info": [info(m) for m in todo[k:k + 20]]}, f"{k}+20")
+                    except guard.WriteRefused:
+                        raise
+                    except Exception:                         # one bad marker must not lose the batch: add the rest singly
+                        there = got()
+                        for m in [m for m in todo[k:k + 20] if (m["frame"], m["comment"]) not in there]:
+                            try:
+                                s.change("AddMarkers", {"mob_id": mob, "info": [info(m)]}, m["comment"][:40])
+                            except guard.WriteRefused:
+                                raise
+                            except Exception as e:
+                                failed.append({"comment": m["comment"][:40], "error": f"{type(e).__name__}: {str(e)[:80]}"})
+                if failed:
+                    out["failed"] = failed[:20]
+                out.update(added=len(todo) - len(failed), missing=len(want - got()))
+                out["closed"] = s.save(dest, wait=bool(todo)) or not todo
+                if keep_open:
+                    s.show(dest)
+            out["notes"] = s.notes
+    except (guard.WriteRefused, LiveBinError, writer.WriterBusy) as e:
+        return {**out, "ok": False, "applied": "added" in out, "refused": str(e)}
+    out["ok"] = out["missing"] == 0 and out["closed"]
     rec["markers_placed"] = len(marks) - out["missing"]
     json.dump(rec, open(rp, "w"), indent=1, default=str)
     store.log_run(store.connect(), tool, pname, t0, out["ok"], f"markers: {rec['markers_placed']}/{len(marks)} on {rec['sequence']}", {"run": run})

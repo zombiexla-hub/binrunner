@@ -23,21 +23,23 @@ USES = {
     "guard": ("the write guard (right project open, Avid idle)", ["GetAppInfo", "GetOpenProjectInfo"]),
     "openbins": ("open_bins", ["GetListOfWindows"]),
     "avidoffline": ("dailies_report (Avid's own offline answer, when Avid is open)", ["GetMobInfo"]),
-    "pull": ("pull", ["CloseBin", "CreateBin", "CreateSubClip", "GetListOfBinItems", "GetListOfWindows", "OpenBin"]),
-    "groups": ("group_pair", ["CloseBin", "CreateBin", "CreateSubClip", "DoCommand", "GetAppInfo", "GetListOfBinItems",
-                              "GetListOfWindows", "MakeActiveWindow", "OpenBin", "SelectMobsInBin"]),
-    "multigroup": ("group_angles, link_media", ["CloseBin", "CreateBin", "CreateSubClip", "LinkFile", "OpenBin"]),
-    "versioncut": ("version_cut", ["CloseBin", "GetListOfWindows", "MoveBinItems", "OpenBin"]),
-    "notesin": ("notes_in", ["AddMarkers", "CloseBin", "CreateBin", "DuplicateBinItems", "GetListOfBinItems",
-                             "GetListOfWindows", "GetMarkers", "MoveBinItems", "OpenBin", "SetMobInfo"]),
-    "projtidy": ("project_tidy, label_sequences", ["CloseBin", "CreateBin", "MoveBinItems", "OpenBin", "SetMobInfo"]),
-    "aafexports": ("tidy_exports", ["CloseBin", "CreateBin", "MoveBinItems", "OpenBin"]),
-    "online": ("online_cleanup", ["CloseBin", "CreateBin", "DuplicateBinItems", "GetAppInfo", "GetMobTrackInfo",
-                                  "MoveBinItems", "OpenBin", "SetMobInfo"]),
-    "papercutin": ("paper_cut_in, stringout (markers and opening the new bin)", ["AddMarkers", "CloseBin", "GetListOfWindows",
-                                                                                 "GetMarkers", "OpenBin"]),
-    "output": ("output, turnover_package", ["CloseBin", "ExportFile", "GetAppInfo", "GetListOfExportSettings",
-                                            "GetListOfWindows", "OpenBin"]),
+    "pull": ("pull", ["CreateSubClip", "GetListOfBinItems"]),
+    "groups": ("group_pair", [
+        "CreateSubClip", "DoCommand", "GetAppInfo", "GetListOfBinItems", "GetListOfWindows", "MakeActiveWindow",
+        "SelectMobsInBin"]),
+    "multigroup": ("group_angles, link_media", ["CreateSubClip", "LinkFile"]),
+    "versioncut": ("version_cut", ["MoveBinItems"]),
+    "notesin": ("notes_in", [
+        "AddMarkers", "DuplicateBinItems", "GetListOfBinItems", "GetMarkers", "MoveBinItems", "SetMobInfo"]),
+    "projtidy": ("project_tidy, label_sequences", ["MoveBinItems", "SetMobInfo"]),
+    "aafexports": ("tidy_exports", ["MoveBinItems"]),
+    "online": ("online_cleanup", [
+        "CloseBin", "DuplicateBinItems", "GetAppInfo", "GetMobTrackInfo", "MoveBinItems", "OpenBin",
+        "SetMobInfo"]),
+    "papercutin": ("paper_cut_in, stringout (markers and opening the new bin)", ["AddMarkers", "GetMarkers"]),
+    "output": ("output, turnover_package", ["ExportFile", "GetAppInfo", "GetListOfExportSettings"]),
+    "livebins": ("every tool that changes or exports from an open project", [
+        "CloseBin", "CreateBin", "GetBins", "OpenBin"]),
 }
 
 
@@ -111,7 +113,7 @@ def check(app=None):
         n.append("Media Composer not found on this machine: bin and file tools only.")
     elif not out["tested"]:
         n.append(f"Media Composer {v} is not a tested version (tested: {', '.join(sorted(TESTED))}). Use the read-only "
-                 "tools first. Try any write on a sandbox copy and open the result in Avid before you trust it.")
+                 "tools first. Try any write on a duplicate project and open the result in Avid before you trust it.")
     if v and not has_schema:
         n.append("No API schema yet: run `binrunner-setup`. Live-session tools are unavailable until then.")
     elif v and has_schema and have is None:

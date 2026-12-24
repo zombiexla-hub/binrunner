@@ -88,6 +88,11 @@ def check_out_dir(path):
     for root in paths.project_roots():
         if paths.inside(rp, root):
             raise OutputRefused(f"refused: {path} is inside the Avid projects folder")
+    parts = p.split(os.sep)
+    if len(parts) > 2 and parts[1] == "Volumes":            # an external drive: it must be plugged in
+        vol = os.sep.join(parts[:3])
+        if not os.path.ismount(vol):
+            raise OutputRefused(f"refused: {vol} is not mounted, so the export has nowhere to go (setting `outputs`)")
     return p
 
 
@@ -117,6 +122,11 @@ def find_sequence(project, sequence=None):
                       key=lambda i: i.modified or "", reverse=True)
         if not seqs:
             raise OutputRefused("CURRENT CUT holds no sequence")
+        from .versioncut import made_later, too_close
+        by = [{"name": i.name, "created": getattr(i, "created", None)} for i in seqs]
+        if len(seqs) > 1 and (too_close(seqs[0].modified, seqs[1].modified) or made_later(by[:1], by[1:])):
+            raise OutputRefused(f"CURRENT CUT holds {len(seqs)} sequences and their dates cannot tell which is the live one "
+                                f"({seqs[0].name!r}, {seqs[1].name!r}): name the sequence")
         return cuts[0], seqs[0], len(seqs)
     hits = []
     for b in proj.list_bins(root):
@@ -156,13 +166,13 @@ def preflight(item):
     return probs
 
 
-# the editor 2026-11-07: two kinds of output. Avid presets made that day on the M4 (MOV, project raster + rate,
+# the editor 2026-11-07: two kinds of output. Avid presets made that day on the test Mac (MOV, project raster + rate,
 # Rec.709 legal, all tracks, stereo PCM 48k/24): BR Preview = DNx LB 8-bit (fast intermediate; Binrunner
 # burns the sequence timecode into a client H.264), BR Master = ProRes 422 HQ 10-bit, no burn.
 PROFILES = {
     "preview": {"export_setting": "BR Preview", "burn_in": True, "stage": "REVIEW"},
     "master": {"export_setting": "BR Master", "burn_in": False, "stage": "MASTER"},
-    # Phase 3 sound turnover (2026-11-09, sandbox): Avid's 'AAF' preset = linked-media AAF, verified (18 sound + 1 picture
+    # Phase 3 sound turnover (2026-11-09, duplicate): Avid's 'AAF' preset = linked-media AAF, verified (18 sound + 1 picture
     # tracks, length = the cut). 'Export To Pro Tools' (embedded media) rendered its reference video and then wrote NO
     # AAF with "stop if offline media" set: pass export_setting='Export To Pro Tools' only once the cut is fully online.
     "turnover": {"export_setting": "AAF", "burn_in": False, "stage": "TURNOVER"},
@@ -230,7 +240,7 @@ def plan(project, sequence=None, stage=None, export_setting=None, to=None, out_d
     folder = check_out_dir(out_dir or os.path.join(OUT_ROOT, name, day))
     taken = os.listdir(folder) if os.path.isdir(folder) else []
     base = version_name(item.name, stage, day, taken)
-    p = {"project": name, "sequence": item.name, "mob_id": item.mob_id, "bin": os.path.relpath(bin_path, root),
+    p = {"project": name, "project_path": root, "sequence": item.name, "mob_id": item.mob_id, "bin": os.path.relpath(bin_path, root),
          "length_frames": item.length, "edit_rate": item.edit_rate, "fps": round(fps, 3),
          "duration": frames_to_tc(item.length, nominal), "tc_start": frames_to_tc(tc0, nominal, drop),
          "tc_end": frames_to_tc(tc0 + item.length, nominal, drop), "drop_frame": drop, "stage": stage, "out_dir": folder, "file_name": base,
@@ -246,11 +256,11 @@ def plan(project, sequence=None, stage=None, export_setting=None, to=None, out_d
         p["notes"].append("Avid's AAF export adds '<sequence>.Exported.NN' to the sequence's bin; Binrunner moves it to the "
                           "'AAF EXPORTS' bin right after and verifies the move (the editor 2026-11-09).")
     if profile in ("master", "turnover") and "_ONLINE_" not in item.name:
-        # the editor 11-12 + 11-16: online cleanup runs before master/AAF turnovers; online_cleanup is sandbox-only, so on a
+        # the editor 11-12 + 11-16: online cleanup runs before master/AAF turnovers; online_cleanup is duplicate-project-only, so on a
         # real project this is a WARNING, never a refusal (output may run on real projects: the editor 11-09).
         p["warnings"] = p.get("warnings", []) + [
             f"ONLINE CLEANUP NOT RUN: {item.name!r} is not an ONLINE copy. A {profile} export carries any muted clips, "
-            "muted tracks, hidden video, locators and wrong-lane clips as they are. On the sandbox run online_cleanup "
+            "muted tracks, hidden video, locators and wrong-lane clips as they are. On the duplicate project run online_cleanup "
             "first; on a real project clean them by hand or accept them."]
     if "Copy." in item.name or ".Consolidated." in item.name:
         p["notes"].append("the sequence name carries an Avid suffix (.Copy/.Consolidated); the file name keeps it")
@@ -370,6 +380,13 @@ def wait_for_export(c, folder, base, before, length_s, poll=5.0, settle=3, step=
     return None
 
 
+def _seq_ids(path):
+    s = binread.read_bin(path, with_media=False)
+    if s.error:
+        raise OutputRefused(f"cannot read {os.path.basename(path)}: {s.error}")
+    return {norm_id(i.mob_id): i.name for i in s.items if i.kind == "sequence"}
+
+
 def apply(p):
     from .mcapi import MCAPI
     from . import writer, prepmedia
@@ -382,83 +399,70 @@ def apply(p):
         raise OutputRefused("preflight: " + "; ".join(f"{x['rule']} x{x['count']}" for x in p["problems"]))
     if not p["export_setting"]:
         raise OutputRefused("no export setting named (export_setting=..., or outputs.export_setting in the bible)")
-    c = MCAPI(timeout=10.0)
-    try:
-        proj_path = check_export(c)   # real projects allowed (the editor, 2026-11-09); bins opened read-only
-    except WriteRefused as e:
-        raise OutputRefused(str(e))
-    if os.path.basename(os.path.normpath(proj_path)) != p["project"]:
-        raise OutputRefused(f"open project is not {p['project']!r}")
-    names = c.call("GetListOfExportSettings", {}).get("body", {}).get("setting_names", [])
-    if p["export_setting"] not in names:
-        raise OutputRefused(f"Avid has no export setting {p['export_setting']!r}; it has: {names}")
-    os.makedirs(p["out_dir"], exist_ok=True)
-    before = set(os.listdir(p["out_dir"]))
-    root = proj.find_project(p["project"])
+    from .livebins import LiveBinError, Session
+    root = p["project_path"]
     bin_path = os.path.join(root, p["bin"])
+    f, tidy_bad = None, []
     with writer.job("output", p["project"]) as j:
-        wins = {w.get("name") for w in c.call("GetListOfWindows", {}).get("body", {}).get("windows", [])}
-        opened = False
-        if os.path.splitext(os.path.basename(bin_path))[0] not in wins:
-            c.call("OpenBin", {"bin_path": bin_path, "read_only": True}); time.sleep(2.0); opened = True
-        j.step("export")
-        seqs_before = {i.name for i in binread.read_bin(bin_path, with_media=False).items if i.kind == "sequence"}
-        body = {"mob_id": api_id(p["mob_id"]), "file_name": p["file_name"], "export_settings_name": p["export_setting"],
-                "destination_path": p["out_dir"],
-                "option_flags": [] if p.get("allow_missing") else ["Export_StopIf_OfflineMedia"]}
+        c = MCAPI(timeout=30.0)
         try:
-            r = MCAPI(timeout=60.0).call("ExportFile", body)
-            h = r.get("header", {})
-            rc["api"] = {"status": h.get("status"), "task_id": h.get("task_id"), "error": h.get("error"),
-                         "warnings": h.get("warnings"), "path": r.get("body", {}).get("path")}
-            if h.get("status") == "Failed":
-                raise OutputRefused(f"ExportFile failed: {h.get('error')}")
-        except OutputRefused:
-            raise
-        except Exception as e:      # the call blocks while Avid exports: keep watching the folder
-            rc["notes"].append(f"ExportFile did not answer in 60 s ({type(e).__name__}); watching the folder")
-        f = wait_for_export(c, p["out_dir"], p["file_name"], before, p["length_frames"] / p["fps"], step=j.step)
-        # Avid writes the export's '.Exported.NN' copy into the bin in memory and saves it later (2026-11-09 race:
-        # the copy reached disk after this check). Closing the bin makes Avid save it; then read the FILE.
-        was_open = os.path.splitext(os.path.basename(bin_path))[0] in wins
-        mt0 = os.path.getmtime(bin_path)
+            check_export(c, root)         # real projects allowed (the editor, 2026-11-09), but it must be the one planned
+        except WriteRefused as e:
+            raise OutputRefused(str(e))
+        names = c.call("GetListOfExportSettings", {}).get("body", {}).get("setting_names", [])
+        if p["export_setting"] not in names:
+            raise OutputRefused(f"Avid has no export setting {p['export_setting']!r}; it has: {names}")
+        os.makedirs(p["out_dir"], exist_ok=True)
+        before = set(os.listdir(p["out_dir"]))
+        s = Session(c, root, "output", [bin_path], export=True)
         try:
-            c.call("CloseBin", {"bin_path": bin_path}); time.sleep(2.0)
-            for _ in range(8):
-                if os.path.getmtime(bin_path) != mt0:
-                    break
-                time.sleep(1.0)
-        except Exception as e:
-            rc["notes"].append(f"close bin before check: {type(e).__name__}")
-        opened = False
-        try:
-            added = sorted({i.name for i in binread.read_bin(bin_path, with_media=False).items if i.kind == "sequence"} - seqs_before)
-        except Exception:
-            added = []
-        if added:
-            rc["bin_added"] = added
-            from .aafexports import tidy, EXPORTED as _EXP
-            exp = [n for n in added if _EXP.search(n)]
-            if exp:
-                # the editor 2026-11-09: AAF turnovers may run on real projects only if Avid's copies go to their own bin
-                j.step("tidy")
-                rc["tidy"] = tidy(c, root, bin_path, only=exp)
-                opened = False                     # tidy closed the bins it touched
-                if not rc["tidy"]["ok"]:
-                    rc["notes"].append("Avid's .Exported copy could NOT be moved to AAF EXPORTS: " + rc["tidy"]["summary"])
-            other = [n for n in added if n not in exp]
-            if other:
-                rc["notes"].append(f"Avid added {other} to {os.path.basename(bin_path)} during the export; left in place.")
-        if was_open:                               # give the editor back the bin he had open
-            try:
-                c.call("OpenBin", {"bin_path": bin_path, "read_only": False}); time.sleep(1.5)
-            except Exception as e:
-                rc["notes"].append(f"reopen bin: {type(e).__name__}")
-        if opened:
-            try:
-                c.call("CloseBin", {"bin_path": bin_path})
-            except Exception as e:
-                rc["notes"].append(f"close bin: {type(e).__name__}")
+            with s:
+                was = _seq_ids(bin_path)
+                if norm_id(p["mob_id"]) not in was:
+                    raise OutputRefused("the sequence is not in that bin any more: plan the export again")
+                s.open(bin_path, read_only=not s.was_open)
+                j.step("export")
+                body = {"mob_id": api_id(p["mob_id"]), "file_name": p["file_name"], "export_settings_name": p["export_setting"],
+                        "destination_path": p["out_dir"],
+                        "option_flags": [] if p.get("allow_missing") else ["Export_StopIf_OfflineMedia"]}
+                s.check()
+                s.record("ExportFile", p["file_name"], "asked")
+                try:
+                    r = MCAPI(timeout=60.0).call("ExportFile", body)
+                    h = r.get("header", {})
+                    rc["api"] = {"status": h.get("status"), "task_id": h.get("task_id"), "error": h.get("error"),
+                                 "warnings": h.get("warnings"), "path": r.get("body", {}).get("path")}
+                    if h.get("status") == "Failed":
+                        raise OutputRefused(f"ExportFile failed: {h.get('error')}")
+                except OutputRefused:
+                    raise
+                except Exception as e:      # the call blocks while Avid exports: keep watching the folder
+                    rc["notes"].append(f"ExportFile did not answer in 60 s ({type(e).__name__}); watching the folder")
+                f = wait_for_export(c, p["out_dir"], p["file_name"], before, p["length_frames"] / p["fps"], step=j.step)
+                # Avid writes the export's '.Exported.NN' copy into the bin in memory and saves it later (2026-11-09 race:
+                # the copy reached disk after this check). Closing the bin makes Avid save it; then read the FILE.
+                try:
+                    s.save(bin_path)
+                    added = {m: n for m, n in _seq_ids(bin_path).items() if m not in was}
+                    from .aafexports import tidy, EXPORTED as _EXP
+                    exp = {m: n for m, n in added.items() if _EXP.search(n)}
+                    if added:
+                        rc["bin_added"] = sorted(added.values())
+                    if exp:
+                        # the editor 2026-11-09: AAF turnovers may run on real projects only if Avid's copies go to their own bin
+                        j.step("tidy")
+                        rc["tidy"] = tidy(c, root, bin_path, ids=set(exp))
+                        if not rc["tidy"]["ok"]:
+                            tidy_bad.append("Avid's .Exported copy was not put away in AAF EXPORTS: " + rc["tidy"]["summary"])
+                    other = sorted(n for m, n in added.items() if m not in exp)
+                    if other:
+                        rc["notes"].append(f"Avid added {other} to {os.path.basename(bin_path)} during the export; left in place.")
+                except Exception as e:      # the file is there; what Avid left in the bin is not known
+                    tidy_bad.append(f"the cut bin could not be checked for Avid's export copy: {type(e).__name__}: {str(e)[:160]}")
+        except (LiveBinError, WriteRefused) as e:
+            raise OutputRefused(str(e))
+        rc["notes"] += s.notes
+        rc["backup"] = s.backup
     if not f:
         rc.update(ok=False, summary="no exported file appeared (check Avid for a dialog)", seconds=round(time.time() - t0, 1))
         return rc
@@ -475,15 +479,15 @@ def apply(p):
     if ext == ".aaf" and p.get("profile") == "turnover":
         probe, ok, bad = verify_aaf(f, p["length_frames"], p["fps"])
     elif ext in (".aaf", ".omf", ".xml", ".edl", ".otio", ".ale"):
-        # 2026-11-07: the M4's only presets were AAF, Export To Pro Tools and 'Untitled' (= AAF)
+        # 2026-11-07: the test Mac's only presets were AAF, Export To Pro Tools and 'Untitled' (= AAF)
         probe, ok = {}, False
         bad = [f"export setting {p['export_setting']!r} writes {ext}, not a movie: make a QuickTime Movie export "
                "setting in Avid once (File > Output > Export to File, save it) and name it here"]
     else:
         probe = ffprobe(f)
         ok, bad = check_file(probe, p["length_frames"], p["fps"])
-    if rc.get("tidy") and not rc["tidy"]["ok"]:
-        ok, bad = False, bad + ["Avid's .Exported copy is still in the cut bin (move to AAF EXPORTS failed)"]
+    if tidy_bad:
+        ok, bad = False, bad + tidy_bad
     rc.update(probe=probe, problems=bad)
     tc_file = embedded_tc(f) if probe and ext != ".aaf" else None
     rc["tc_in_file"] = tc_file
@@ -502,6 +506,9 @@ def apply(p):
             ok2, bad2 = check_file(ffprobe(rc["review_file"]), p["length_frames"], p["fps"])
             ok = ok and ok2
             rc["problems"] += [f"review copy: {b}" for b in bad2]
+        else:
+            ok, rc["tc_burned"] = False, None
+            rc["problems"].append(f"the timecode burn failed ({j_.get('error') or 'no file'}); only the clean export exists")
     deliver = rc.get("review_file") or f
     rc["sha256"] = _sha(deliver)
     rc.update(ok=ok, seconds=round(time.time() - t0, 1),
@@ -516,6 +523,7 @@ def apply(p):
 def output(project, sequence=None, stage=None, export_setting=None, to=None, apply_=False, out_dir=None, burn_in=None,
            allow_missing=False, profile="preview"):
     from . import writer
+    from .livebins import planned
     try:
         p = plan(project, sequence, stage, export_setting, to, out_dir, burn_in, allow_missing=allow_missing,
                  profile=profile)
@@ -524,6 +532,8 @@ def output(project, sequence=None, stage=None, export_setting=None, to=None, app
     if not apply_:
         return {**p, "mode": "plan only (apply=true exports)"}
     try:
-        return {**p, **apply(p)}
+        with planned(p, lambda: plan(project, sequence, stage, export_setting, to, out_dir, burn_in, allow_missing=allow_missing,
+                                     profile=profile)):
+            return {**p, **apply(p)}
     except (OutputRefused, writer.WriterBusy) as e:
         return {**p, "refused": str(e), "ok": False}

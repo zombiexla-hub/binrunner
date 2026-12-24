@@ -9,11 +9,14 @@ the answer. The tool body runs only on an accept.
         confirm_writes: always   # a client that cannot ask gets a refusal, never a write
         confirm_writes: never    # do not ask
 
-The question is built from the tool's own plan, and the SDK ties an answer to the exact wording it was asked
-with, so a yes to one plan cannot be spent on a different one. Which calls write, and each tool's line: gates.py.
+The question is built from the tool's own plan and ends with an id worked out from the WHOLE plan (every item, not
+only the ones the line names). The SDK ties an answer to the exact wording it was asked with, and the tool compares
+the id again with the plan it is about to run (changed_since_yes), so a yes to one plan cannot be spent on another. Which calls write, and each tool's line: gates.py.
 The ask happens before the tool body runs, so nothing takes focus between Avid activate and DoCommand.
 Limit: the client decides who answers. A client that answers elicitations by itself defeats this gate.
 """
+import hashlib
+import json
 import time
 
 from mcp.server.mcpserver import AcceptedElicitation, Elicit
@@ -51,14 +54,38 @@ def can_ask(ctx):
     return el is not None and (el.form is not None or el.url is None)
 
 
-_seen = {}        # (tool, reuse key) -> (when, line, project name): what a slow plan said when it was last worked out
+_seen = {}        # (tool, reuse key) -> (when, line, project name, plan id): what a slow plan said when last worked out
 REUSE_S = 1800
+_asked, _yes = {}, {}      # (tool, project) -> plan id: of the last question, of the last yes not yet used
+VOLATILE = {"seconds", "mode", "scratch", "started", "backup", "stage", "ok", "applied"}    # differ between runs of one plan
 
 
-def note(tool, key, line, name=None):
+def plan_id(plan):
+    """Short id of everything a plan would do. Two plans with one changed item have two ids."""
+    def clean(v):
+        if isinstance(v, dict):
+            return {str(k): clean(x) for k, x in v.items() if not str(k).startswith("_") and k not in VOLATILE}
+        if isinstance(v, (set, frozenset)):
+            return sorted((clean(x) for x in v), key=str)
+        if isinstance(v, (list, tuple)):
+            return [clean(x) for x in v]
+        return v
+    return hashlib.sha256(json.dumps(clean(plan), sort_keys=True, default=str).encode()).hexdigest()[:8]
+
+
+def changed_since_yes(tool, project, plan):
+    """Why the plan that is about to run is not the one the editor said yes to, or None. A yes is used once. None
+    too when nobody was asked (confirm_writes never, or a client that cannot ask)."""
+    yes = _yes.pop((tool, project), None)
+    if yes is None or yes == plan_id(plan):
+        return None
+    return "the project changed after the editor said yes, so the plan is not the same any more; nothing was written. Run it again"
+
+
+def note(tool, key, line, name=None, pid=None):
     """Keep a slow plan's line so the confirm that follows does not work the plan out again."""
     if key is not None and line is not None:
-        _seen[(tool, key)] = (time.monotonic(), line, name)
+        _seen[(tool, key)] = (time.monotonic(), line, name, pid)
 
 
 def forget(tool):
@@ -84,12 +111,14 @@ def ask(ctx, tool, writes, project, plan, describe, reuse=None):
     key = reuse() if callable(reuse) else reuse
     hit = _seen.get((tool, key)) if key is not None else None
     if hit and time.monotonic() - hit[0] < REUSE_S:
-        _, line, name = hit
+        _, line, name, pid = hit
     else:
         p = plan()
         line = describe(p)
         name = p.get("project") if isinstance(p, dict) else None
-        note(tool, key, line, name)
+        pid = plan_id(p)
+        note(tool, key, line, name, pid)
+    _yes.pop((tool, project), None)
     if line is None:
         return Skip(reason="nothing to change")
     if not can_ask(ctx):
@@ -97,7 +126,9 @@ def ask(ctx, tool, writes, project, plan, describe, reuse=None):
             return Skip(reason="this client cannot ask the editor to confirm and confirm_writes is 'always'; "
                                "nothing was written", refused=True)
         return Skip(reason="client cannot ask; the apply flag decides")
-    return Elicit(f"Binrunner wants to change the Avid project {name or project!r}.\n{tool}: {line}.\nApply?", Confirm)
+    _asked[(tool, project)] = pid
+    return Elicit(f"Binrunner wants to change the Avid project {name or project!r}.\n{tool}: {line}.\nPlan {pid}. Apply?",
+                  Confirm)
 
 
 def verdict(outcome, project=None, tool=None):
@@ -111,6 +142,8 @@ def verdict(outcome, project=None, tool=None):
         if isinstance(d, Confirm) and d.apply:
             if tool:
                 forget(tool)  # the write changes the project: a kept line is stale from here on
+                if _asked.get((tool, project)):
+                    _yes[(tool, project)] = _asked.pop((tool, project))
             return None
         how = "left 'Apply this plan' unticked"
     else:

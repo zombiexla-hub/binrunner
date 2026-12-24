@@ -1,7 +1,7 @@
-"""sandbox_drift: does the sandbox still hold the real project's cuts? (2026-11-13)
+"""duplicate_drift: does the duplicate project still hold the real project's cuts? (2026-11-13)
 
-Found the hard way: on 11-02 a stray keystroke changed the sandbox's live cut (V6 effects pushed past the end, +780
-frames) and every sandbox export for 11 days came from a damaged cut. This compares every sequence that exists in
+Found the hard way: on 11-02 a stray keystroke changed the duplicate project's live cut (V6 effects pushed past the end, +780
+frames) and every export from the duplicate for 11 days came from a damaged cut. This compares every sequence that exists in
 BOTH projects (matched by mob id, so Binrunner's renames don't matter) by its edit structure: per track, the
 component classes, positions and lengths, and the source mob of every clip. Read-only; bins read from private copies.
 """
@@ -36,7 +36,7 @@ def _sequences(root):
     seqs = {}
     tmp = tempfile.mkdtemp(prefix="binrunner-drift-")
     try:
-        for p in glob.glob(os.path.join(root, "**", "*.avb"), recursive=True):
+        for p in glob.glob(os.path.join(glob.escape(root), "**", "*.avb"), recursive=True):
             if os.path.basename(p).startswith("._") or os.sep + "Trash" + os.sep in p:
                 continue
             c = os.path.join(tmp, "b.avb")
@@ -61,8 +61,8 @@ def _sequences(root):
     return seqs
 
 
-def sandbox_drift(sandbox, real):
-    sr, rr = proj.find_project(sandbox), proj.find_project(real)
+def duplicate_drift(duplicate, real):
+    sr, rr = proj.find_project(duplicate), proj.find_project(real)
     a, b = _sequences(sr), _sequences(rr)
     both = sorted(set(a) & set(b))
     drift = []
@@ -70,7 +70,7 @@ def sandbox_drift(sandbox, real):
         sa, sb = a[m][0], b[m][0]
         if sa["hash"] != sb["hash"]:
             tracks = [k for k in sa["tracks"] if sa["tracks"][k] != sb["tracks"].get(k)]
-            drift.append({"sandbox_name": sa["name"], "real_name": sb["name"], "sandbox_bin": sa["bin"],
+            drift.append({"duplicate_name": sa["name"], "real_name": sb["name"], "duplicate_bin": sa["bin"],
                           "length": [sa["length"], sb["length"]], "tracks_changed": tracks[:12], "n_tracks_changed": len(tracks)})
-    return {"sandbox": os.path.basename(sr), "real": os.path.basename(rr), "compared": len(both),
+    return {"duplicate": os.path.basename(sr), "real": os.path.basename(rr), "compared": len(both),
             "drifted": len(drift), "drift": drift, "ok": not drift}

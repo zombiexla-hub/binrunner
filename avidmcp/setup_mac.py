@@ -2,19 +2,19 @@
 
 1. Finds Media Composer and extracts its local API schema (MCAPI gRPC) from YOUR installed binary into
    ~/.binrunner/mcapi/mcapi.protoset. Nothing from Avid ships with Binrunner; the schema never leaves this Mac.
-2. Writes ~/.binrunner/config.yaml if there is none (read-only defaults: no write sandbox).
+2. Writes ~/.binrunner/config.yaml if there is none (read-only defaults).
 
     binrunner-setup [--app "/Applications/Avid Media Composer/AvidMediaComposer.app"] [--force]
 """
-import argparse, mmap, os, re, sys
+import argparse, json, mmap, os, re, shutil, sys
 
 from google.protobuf import descriptor_pb2 as d
 
-APP = "/Applications/Avid Media Composer/AvidMediaComposer.app"
-HOME = os.path.expanduser("~/.binrunner")
+from . import config
+
 NEEDLE = b"mcapi.MCAPI"
 
-VALID = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14}
+VALID = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15}
 NAME_RE = re.compile(rb"\x0a([\x01-\x7f])([A-Za-z0-9_/\.\-]{1,126}\.proto)")
 
 
@@ -42,11 +42,14 @@ def scan_len(b, start):
             break
         if fn == 1:
             seen_name = True
-        if wt == 2:
-            ln, j = varint(b, j); j += ln
-        elif wt == 0:
-            _, j = varint(b, j)
-        else:
+        try:
+            if wt == 2:
+                ln, j = varint(b, j); j += ln
+            elif wt == 0:
+                _, j = varint(b, j)
+            else:
+                break
+        except ValueError:                  # ran into bytes that are not the schema
             break
         if j > len(b):
             break
@@ -130,13 +133,20 @@ def find_binaries(app, min_bytes=1 << 20):
 
 
 CONFIG_TEMPLATE = """# Binrunner settings. Environment variables BINRUNNER_<KEY> override these.
-# Projects Binrunner may WRITE bins in. Make a copy of your show project that shares its media, open the
-# copy in Avid, and put its folder name here. Empty = read-only (nothing is ever written).
+# Projects Binrunner may WRITE bins in. Duplicate your project in Finder (the duplicate shares its media), open the
+# duplicate in Avid, and put the duplicate's folder path here,
+# e.g. [~/Documents/Avid Projects/MyShow_BR]. Empty = read-only (nothing is ever written).
 write_projects: []
-# Never read or walk these folders. Default: every network share mounted on this Mac.
-# deny: [/Volumes/OurNAS]
-# Linked media on these is flagged as a crash risk. Default: network shares.
-# network: [/Volumes/OurNAS]
+# Never read or walk these folders. Network shares are always on this list.
+# deny: [~/Private]
+# Linked media on these is flagged as a crash risk. Network shares are always on this list.
+# network: [/Volumes/SlowDrive]
+# Network shares Binrunner may read after all.
+# allow_network: [/Volumes/OurNAS]
+# Your initials, for sequence labels.
+# initials: AB
+# music_registry may ask YouTube for the public title of a video ID it finds in a music file name.
+# youtube_lookup: true
 # Where interview transcripts live (<project>/<Interview>-transcript.timing.jsonl).
 transcripts: ~/Movies/Binrunner Transcripts
 # whisper.cpp for the transcribe tool:
@@ -148,20 +158,50 @@ protoset: ~/.binrunner/mcapi/mcapi.protoset
 """
 
 
+def remember(cfg, key, value):
+    """Set one top-level `key` in the config file and leave every other line as it is."""
+    line = f"{key}: {json.dumps(value)}\n"
+    lines = open(cfg).read().splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    at = [i for i, x in enumerate(lines) if re.match(rf"{key}\s*:", x)]
+    if at:
+        lines[at[0]] = line
+    else:
+        lines.append(line)
+    tmp = cfg + ".tmp"
+    with open(tmp, "w") as f:
+        f.writelines(lines)
+    os.replace(tmp, cfg)
+    print(f"saved {key} in {cfg}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="binrunner-setup", description=__doc__.split("\n")[0])
-    ap.add_argument("--app", default=APP)
-    ap.add_argument("--out", default=os.path.join(HOME, "mcapi"))
+    ap.add_argument("--app", help="Media Composer, when it is not in the usual place (remembered in the config)")
+    ap.add_argument("--out", help="folder for the API schema (remembered in the config)")
     ap.add_argument("--force", action="store_true", help="re-extract even if a protoset exists")
     a = ap.parse_args(argv)
-    os.makedirs(HOME, exist_ok=True)
-    cfg = os.path.join(HOME, "config.yaml")
+    cfg = config.CONFIG
+    os.makedirs(os.path.dirname(os.path.abspath(cfg)), exist_ok=True)
     if not os.path.exists(cfg):
         open(cfg, "w").write(CONFIG_TEMPLATE)
-        print(f"wrote {cfg} (read-only: no write sandbox yet)")
+        print(f"wrote {cfg} (read-only until you name a duplicate project)")
     else:
         print(f"kept {cfg}")
-    ps = os.path.join(a.out, "mcapi.protoset")
+    ex = os.path.join(os.path.dirname(os.path.abspath(cfg)), "examples")
+    shutil.copytree(os.path.join(os.path.dirname(__file__), "examples"), ex, dirs_exist_ok=True)
+    print(f"house rule examples are in {ex}")
+    from . import compat
+    a.app = os.path.abspath(os.path.expanduser(a.app)) if a.app else None
+    a.out = os.path.abspath(os.path.expanduser(a.out)) if a.out else None
+    if a.app and os.path.isdir(a.app):
+        remember(cfg, "avid_app", a.app)
+    if a.out:
+        remember(cfg, "protoset", os.path.join(a.out, "mcapi.protoset"))
+    a.app = a.app or compat.app_path()
+    ps = os.path.join(a.out, "mcapi.protoset") if a.out else compat._schema_dir()[1]
+    a.out = os.path.dirname(ps)
     if os.path.exists(ps) and not a.force:
         print(f"kept {ps} (use --force to re-extract after a Media Composer update)")
         return 0
@@ -178,16 +218,17 @@ def main(argv=None):
     if not methods:
         print("descriptors found but no mcapi.MCAPI service; nothing written")
         return 1
+    if missing:
+        print(f"the schema in this Media Composer is incomplete (missing: {', '.join(missing)}); nothing written")
+        return 1
     os.makedirs(a.out, exist_ok=True)
     with open(ps + ".tmp", "wb") as f:
         f.write(fds.SerializeToString())
     os.replace(ps + ".tmp", ps)
     open(os.path.join(a.out, "methods.txt"), "w").write("\n".join(methods) + "\n")
-    from . import compat
     rec = compat.record_source(a.out, a.app, len(methods))
     gone = compat.missing_methods(set(methods))
-    print(f"wrote {ps}: {len(methods)} API methods from {len(bins)} binary(ies)" +
-          (f"; missing deps {missing}" if missing else ""))
+    print(f"wrote {ps}: {len(methods)} API methods from {len(bins)} binary(ies)")
     v = rec.get("media_composer")
     if v and compat.major_minor(v) not in compat.TESTED:
         print(f"note: Media Composer {v} is not a tested version (tested: {', '.join(sorted(compat.TESTED))}); see COMPATIBILITY.md")

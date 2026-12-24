@@ -80,12 +80,13 @@ def f_project_tidy(mp, r):
 
 
 def f_label_sequences(mp, r):
+    mp.setattr("avidmcp.project.find_project", lambda p: "/x/" + p)
     steps = [{"bin": "CURRENT CUT", "path": "/x", "mob_id": "m", "name": "old cut", "new_name": "Show_260101_LG",
               "color": "green", "role": "current"}]
     mp.setattr(projtidy, "label_plan", lambda *a, **k: r.plan(steps))
     mp.setattr(mcapi, "MCAPI", lambda **k: object())
 
-    def reached(c):                         # the body got as far as its own write guard: count it, write nothing
+    def reached(c, project):                # the body got as far as its own write guard: count it, write nothing
         r.write()
         raise guard.WriteRefused("test: no Avid")
     mp.setattr(guard, "check_write", reached)

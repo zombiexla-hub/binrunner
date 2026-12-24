@@ -40,7 +40,7 @@ def test_uses_table_matches_the_source():
         mod = os.path.basename(p)[:-3]
         if mod in ("mcapi", "compat", "setup_mac"):
             continue
-        ms = set(re.findall(r'\.(?:call|stream)\(\s*"([A-Z][A-Za-z]+)"', open(p).read()))
+        ms = set(re.findall(r'\.(?:call|stream|change)\(\s*"([A-Z][A-Za-z]+)"', open(p).read()))
         if ms:
             found[mod] = ms
     assert {k: set(v[1]) for k, v in C.USES.items()} == found

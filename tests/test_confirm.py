@@ -170,3 +170,14 @@ def test_status_reports_the_client(monkeypatch):
     yes, no = asyncio.run(go(Editor())), asyncio.run(go(None))
     assert yes["can_confirm"] is True and no["can_confirm"] is False
     assert yes["protocol"] == "2026-07-28" and yes["confirm_writes"] == "auto"
+
+
+def test_a_wrong_project_name_is_said_in_plain_words(monkeypatch):
+    monkeypatch.setenv("BINRUNNER_PROJECT_ROOTS", "/nonexistent")
+
+    async def go():
+        async with Client(server.mcp) as c:
+            return [(await c.call_tool(t, a)).content[0].text for t, a in
+                    (("list_bins", {"project": "Shwo"}), ("version_cut", {"project": "Shwo", "apply": True}))]
+    for text in asyncio.run(go()):
+        assert "no Avid project matching 'Shwo'" in text

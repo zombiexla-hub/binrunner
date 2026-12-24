@@ -6,7 +6,7 @@
            segments merge into one bite; each bite gets `context_s` of handle either side.
   plan     each bite -> the interview clip to cut it from (the managed '.new.NN' transcode when it is full
            length, else the linked master) and head/end frames at that clip's own edit rate
-  apply    sandbox only, one writer at a time: 'BR PULLS <date>' bin, one subclip per bite named
+  apply    duplicate project only, one writer at a time: 'BR PULLS <date>' bin, one subclip per bite named
            '<who> | <first words> | <source TC>', verified by reading the bin back. Never touches the
            interview bin (subclips are created INTO the BR bin).
 """
@@ -167,7 +167,7 @@ def _cast_match(who, interview, bible):
 
 
 def _transcript_dir(project):
-    """<root>/<project>; a sandbox copy (its bible `extends` the show) reads the show's transcripts."""
+    """<root>/<project>; a duplicate project (its bible `extends` the show) reads the show's transcripts."""
     d = os.path.join(OUT_ROOT, project)
     if not os.path.isdir(d):
         import yaml
@@ -181,7 +181,7 @@ def _transcript_dir(project):
 def load_transcripts(project):
     d = _transcript_dir(project)
     out = {}
-    for f in sorted(glob.glob(os.path.join(d, "*-transcript.timing.jsonl"))):
+    for f in sorted(glob.glob(os.path.join(glob.escape(d), "*-transcript.timing.jsonl"))):
         stem = os.path.basename(f)[: -len("-transcript.timing.jsonl")]
         segs = [json.loads(l) for l in open(f) if l.strip()]
         out[stem] = segs
@@ -314,62 +314,63 @@ def plan(project, query, who=None, context_s=1.0, max_bites=40):
                      "end_frame": end, "name": f"{who_s} | {words} | {bt['tc']}"[:120]})
     stamp = dt.date.fromtimestamp(paths.now()).strftime("%y%m%d")
     return {**{k: res[k] for k in ("project", "query", "who", "total", "interviews_searched")},
-            "jobs": jobs, "skipped": skipped, "interviews_bin": r.get("path") or cfg["bin"], "dest_bin": f"BR PULLS {stamp}"}
+            "project_path": proj.find_project(project), "jobs": jobs, "skipped": skipped, "interviews_bin": r.get("path") or cfg["bin"], "dest_bin": f"BR PULLS {stamp}"}
+
+
+def _go(p, again):
+    from .livebins import planned
+    with planned(p, again):
+        return apply(p)
 
 
 def apply(p):
     from .mcapi import MCAPI
     from .guard import check_write, WriteRefused
-    from . import writer
-    from .mobid import api_id
+    from .livebins import LiveBinError, Session, own_bin
+    from . import binread, writer
+    from .mobid import api_id, norm_id
     t0 = time.time()
-    c = MCAPI(timeout=15.0)
+    root = p["project_path"]
+    rec = {"made": [], "failed": [], "verified_in_bin": 0}
     try:
-        proj_path = check_write(c)
-    except WriteRefused as e:
-        return {"ok": False, "refused": str(e)}
-    if os.path.basename(os.path.normpath(proj_path)) != p["project"]:
-        return {"ok": False, "refused": f"open project is not {p['project']!r}"}
-    rec = {"made": [], "failed": []}
-    with writer.job("pull", p["project"]) as j:
-        hits = glob.glob(os.path.join(proj_path, "**", p["dest_bin"] + ".avb"), recursive=True)
-        if not hits:
-            c.call("CreateBin", {"folder_path": "", "bin_name": p["dest_bin"], "option": "FloatBin"}); time.sleep(2.0)
-            hits = glob.glob(os.path.join(proj_path, "**", p["dest_bin"] + ".avb"), recursive=True)
-        dest = hits[0]
-        wins = {w.get("name") for w in c.call("GetListOfWindows", {}).get("body", {}).get("windows", [])}
-        if p["dest_bin"] not in wins:
-            c.call("OpenBin", {"bin_path": dest, "read_only": False}); time.sleep(2.0)
-        src = proj.resolve_bin(proj_path, p["interviews_bin"])
-        src_open = os.path.splitext(os.path.basename(src))[0] in wins
-        if not src_open:
-            c.call("OpenBin", {"bin_path": src, "read_only": True}); time.sleep(2.0)
-        have = {i.get("mob_name") for i in c.stream("GetListOfBinItems", {"bin_path": dest, "bin_flags": ["subclips"]})}
-        try:
-            for k, job in enumerate(p["jobs"], 1):
-                j.step(f"subclip {k}/{len(p['jobs'])}")
-                if job["name"] in have:
-                    rec["made"].append({"name": job["name"], "reused": True}); continue
-                body = {"destination_bin_path": dest, "mob_id": api_id(job["mob_id"]), "use_clip_bounds": False,
-                        "use_marks_bounds": False, "head_frame": job["head_frame"], "end_frame": job["end_frame"],
-                        "retain_marks": False, "retain_markers": False, "create_new_sequence": False,
-                        "enabled_tracks_only": False, "clip_name": job["name"]}
-                try:
-                    r = c.call("CreateSubClip", body).get("body", {})
-                    if not r.get("mob_id"):
-                        raise RuntimeError("no mob id returned")
-                    rec["made"].append({"name": job["name"], "mob_id": r["mob_id"]})
-                except Exception as e:
-                    rec["failed"].append({"name": job["name"], "error": f"{type(e).__name__}: {str(e)[:160]}"})
-                time.sleep(0.4)
-        finally:
-            if not src_open:
-                c.call("CloseBin", {"bin_path": src})
-            c.call("CloseBin", {"bin_path": dest}); time.sleep(2.0)
-        from . import binread
-        names = {i.name for i in binread.read_bin(dest, with_media=False).items}
-        rec["verified_in_bin"] = sum(1 for m in rec["made"] if m["name"] in names)
-        rec["dest_path"] = dest
+        with writer.job("pull", p["project"]) as j:
+            c = MCAPI(timeout=15.0)
+            check_write(c, root)
+            src = proj.resolve_bin(root, p["interviews_bin"])
+            dest, _ = own_bin(c, root, p["dest_bin"])
+            rec["dest_path"] = dest
+            with Session(c, root, "pull", [src, dest]) as s:
+                rec["backup"] = s.backup
+                s.open(dest)
+                s.open(src, read_only=True)
+                have = {i.get("mob_name"): i.get("mob_id")
+                        for i in c.stream("GetListOfBinItems", {"bin_path": dest, "bin_flags": ["subclips"]})}
+                for k, job in enumerate(p["jobs"], 1):
+                    j.step(f"subclip {k}/{len(p['jobs'])}")
+                    if job["name"] in have:
+                        rec["made"].append({"name": job["name"], "mob_id": have[job["name"]], "reused": True}); continue
+                    body = {"destination_bin_path": dest, "mob_id": api_id(job["mob_id"]), "use_clip_bounds": False,
+                            "use_marks_bounds": False, "head_frame": job["head_frame"], "end_frame": job["end_frame"],
+                            "retain_marks": False, "retain_markers": False, "create_new_sequence": False,
+                            "enabled_tracks_only": False, "clip_name": job["name"]}
+                    try:
+                        r = s.change("CreateSubClip", body, job["name"]).get("body", {})
+                        if not r.get("mob_id"):
+                            raise RuntimeError("no mob id returned")
+                        rec["made"].append({"name": job["name"], "mob_id": r["mob_id"]})
+                    except WriteRefused:
+                        raise                                   # another project, or Avid is busy: stop here
+                    except Exception as e:
+                        rec["failed"].append({"name": job["name"], "error": f"{type(e).__name__}: {str(e)[:160]}"})
+                s.save(dest, wait=any(not m.get("reused") for m in rec["made"]))
+                got = binread.read_bin(dest, with_media=False)
+                if got.error:
+                    raise LiveBinError(f"cannot read {p['dest_bin']}: {got.error}")
+                there = {norm_id(i.mob_id) for i in got.items}
+                rec["verified_in_bin"] = sum(1 for m in rec["made"] if norm_id(m["mob_id"]) in there)
+            rec["notes"] = s.notes
+    except (WriteRefused, LiveBinError, writer.WriterBusy) as e:
+        return {**rec, "ok": False, "refused" if not rec["made"] else "error": str(e)}
     rec["ok"] = not rec["failed"] and rec["verified_in_bin"] == len(p["jobs"])
     rec["seconds"] = round(time.time() - t0, 1)
     store.log_run(store.connect(), "pull", p["project"], t0, rec["ok"],
@@ -382,5 +383,8 @@ def pull(project, query, who=None, context_s=1.0, max_bites=40, apply_=False):
     out = {**p, "jobs": [{k: j[k] for k in ("name", "interview", "clip", "tc", "text", "head_frame", "end_frame")}
                          for j in p["jobs"]]}
     if apply_:
-        out["applied"] = apply(p)
+        from . import confirm
+        changed = confirm.changed_since_yes("pull", project, p)
+        out["applied"] = {"ok": False, "refused": changed} if changed else _go(p, lambda: plan(project, query, who, context_s, max_bites))
+        out["ok"] = out["applied"]["ok"]
     return out

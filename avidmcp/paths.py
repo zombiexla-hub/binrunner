@@ -12,9 +12,31 @@ DEFAULT_PROJECT_ROOTS = [os.path.expanduser("~/Documents/Avid Projects")]
 
 
 def deny_list():
-    """Never read or walk these. Setting `deny` (env BINRUNNER_DENY, ':'-separated); default = every network
-    mount, re-checked every minute so a share mounted after start is still refused."""
-    return config.setting_list("deny", config.network_mounts)
+    """Never read or walk these: every network mount (re-checked every minute, so a share mounted after start is
+    refused too) plus the setting `deny` (env BINRUNNER_DENY, ':'-separated). A share an editor really cuts from is let in
+    with `allow_network`."""
+    return _with_mounts("deny")
+
+
+def _with_mounts(key):
+    allowed = [_norm(p) for p in config.setting_list("allow_network")]
+    mounts = [m for m in config.network_mounts() if _norm(m) not in allowed]
+    return list(dict.fromkeys(config.setting_list(key) + mounts))
+
+
+def _norm(p):
+    return os.path.normpath(os.path.expanduser(str(p))).casefold()        # Mac disks ignore case
+
+
+def _under(path, folders):
+    p = _norm(path)
+    return any(p == f or p.startswith(f.rstrip(os.sep) + os.sep) for f in map(_norm, folders))
+
+
+def _resolved(folders):
+    """The folders with links resolved, except network ones: asking a stalled share where it is hangs."""
+    mounts = config.network_mounts()
+    return [f if _under(f, mounts) else _real(f) for f in folders]
 
 
 class PathRefused(PermissionError):
@@ -30,8 +52,7 @@ def _real(p):
 
 
 def _lexical_denied(path):
-    p = os.path.normpath(os.path.expanduser(str(path)))
-    return any(p == os.path.normpath(d) or p.startswith(os.path.normpath(d) + os.sep) for d in deny_list())
+    return _under(path, deny_list())
 
 
 def is_denied(path):
@@ -40,8 +61,7 @@ def is_denied(path):
     # catch symlinks that point into a denied volume.
     if _lexical_denied(path):
         return True
-    rp = _real(path)
-    return any(rp == d or rp.startswith(d.rstrip(os.sep) + os.sep) for d in (os.path.normpath(x) for x in deny_list()))
+    return _under(_real(path), _resolved(deny_list()))
 
 
 def check_read(path):
@@ -57,12 +77,15 @@ def inside(path, root):
 
 # Network volumes: linked media here can crash Avid when the share drops (export crash 2026-09-18).
 def network_prefixes():
-    """Setting `network` (env BINRUNNER_NETWORK); default = the network mounts."""
-    return config.setting_list("network", config.network_mounts)
+    """Every network mount plus the setting `network` (env BINRUNNER_NETWORK)."""
+    return _with_mounts("network")
 
 
 def on_network(path):
-    return any(path == p or path.startswith(p.rstrip("/") + "/") for p in network_prefixes())
+    nets = network_prefixes()
+    if _under(path, nets):
+        return True
+    return not is_denied(path) and _under(_real(path), _resolved(nets))      # a link on a local disk can lead there
 
 
 # --- replay hooks (promotion test only; inert unless the env vars are set) -----------------

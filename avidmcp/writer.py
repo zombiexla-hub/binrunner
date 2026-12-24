@@ -34,9 +34,9 @@ def status():
     """Who holds the writer, if anyone (never blocks)."""
     if not os.path.exists(LOCK):
         return {"busy": False}
-    with open(LOCK, "a+") as fh:
+    with open(LOCK, "r") as fh:         # shared: looking must never make a job that starts now think it is busy
         try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             fh.seek(0)
             try:
@@ -51,9 +51,14 @@ def status():
 def job(tool, project):
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     fh = open(LOCK, "a+")
-    try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    for left in (3, 2, 1, 0):               # a status() call holds a shared lock for an instant
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if left:
+                time.sleep(0.1)
+    else:
         fh.seek(0)
         try:
             held = json.loads(fh.read() or "{}")

@@ -9,7 +9,7 @@ Isolation: every run happens on COPIES under a work dir (default ~/.binrunner/re
 with its own store DB and report dir. The Attic and the real project are only read.
 
 Known limits (reported in the scorecard, never hidden):
-  * the Attic keeps the last N versions of a bin (30 on the editor's M4), so a busy bin's early history is
+  * the Attic keeps the last N versions of a bin (30 on the test Mac), so a busy bin's early history is
     gone; a checkpoint where a bin existed but no version survives counts it as UNKNOWN (coverage < 100%)
   * media on disk is today's media; `disk_history` in the key reconstructs known past states
     (files that had moved) for the incidents that depend on them

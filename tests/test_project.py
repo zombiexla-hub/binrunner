@@ -81,10 +81,10 @@ def test_broken_bible_stays_ambiguous(monkeypatch):
         proj.resolve_bin(root, "INTERVIEWS")
 
 
-def test_sandbox_bible_inherits_the_show_tree(monkeypatch):
+def test_duplicate_bible_inherits_the_show_tree(monkeypatch):
     root = _project([OWN_IV, SUPPORT_IV])                 # project folder is SHOW; its bible extends BASE
     d = _bible(monkeypatch, required=[OWN_IV], name="BASE")
-    open(os.path.join(d, "SHOW.yaml"), "w").write("extends: BASE\nshow: {name: Show sandbox}\n")
+    open(os.path.join(d, "SHOW.yaml"), "w").write("extends: BASE\nshow: {name: Show duplicate}\n")
     assert _rel(root, proj.resolve_bin(root, "INTERVIEWS")) == OWN_IV
 
 

@@ -26,10 +26,10 @@ def test_fresh_install_writes_nothing(monkeypatch):
         def call(self, m, b):
             return {"body": {"path": "/Users/x/Documents/Avid Projects/AnyShow/"}} if m != "GetAppInfo" else {"body": {}}
     try:
-        guard.check_write(Fake())
+        guard.check_write(Fake(), 'X')
         assert False, "a fresh install must refuse every write"
     except guard.WriteRefused as e:
-        assert "no write sandbox configured" in str(e)
+        assert "no duplicate project set up for writing" in str(e)
 
 
 def test_network_mount_parse(monkeypatch):

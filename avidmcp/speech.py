@@ -36,7 +36,7 @@ PER_FILE_S = 8.0      # engine start per file
 
 
 def _show(project):
-    """Index name: the show. A sandbox copy (its bible `extends` the show) shares the show's index."""
+    """Index name: the show. A duplicate project (its bible `extends` the show) shares the show's index."""
     name = os.path.basename(proj.find_project(project).rstrip("/"))
     try:
         import yaml

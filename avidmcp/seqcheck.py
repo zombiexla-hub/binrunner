@@ -30,12 +30,12 @@ import tempfile
 
 import avb
 from avb.components import Filler, Sequence
-from avb.core import AVBObject, AVBPropertyData
+from avb.core import AVBObject, AVBPropertyData, AVBRefList
 from avb.trackgroups import TrackGroup, TransitionEffect
 
 from .paths import check_read
 
-NODE = (AVBObject, AVBPropertyData)
+NODE = (AVBObject, AVBPropertyData, AVBRefList)       # AVBRefList: stored lists such as ParameterList
 TRACK_SLOTS = ("component", "attributes", "session_attr", "filler_proxy", "bob_data")
 COMP_SLOTS = ("attributes", "session_attrs", "param_list", "precomputed", "left_bob", "right_bob")
 RULES = {"T1": "track without a segment", "T2": "track length differs from the sequence", "T3": "bad filler proxy",

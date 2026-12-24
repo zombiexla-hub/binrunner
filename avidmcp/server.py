@@ -3,20 +3,33 @@
 Run:  binrunner-mcp   (or python -m avidmcp.server)
 Read tools read bins from private copies, MXF headers and Avid's live API; they never change a bin.
 Tools with an `apply` flag return a plan by default (apply=false). With apply=true they act only inside a
-project named in the write_projects setting (a sandbox copy of your show), with Avid idle; exports
+project named in the write_projects setting (a duplicate of your show), with Avid idle; exports
 (`output`) may run on any open project and never write bins.
 """
+import functools
+import os
 from typing import Annotated
 
 from mcp.server.mcpserver import Context, ElicitationResult, MCPServer, Resolve
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 from . import confirm, gates, tools
 
 
+def _readable(fn):
+    """Say what went wrong ("no Avid project matching 'Shwo'"). The SDK hides the message of any other exception."""
+    @functools.wraps(fn)
+    def run(*a, **k):
+        try:
+            return fn(*a, **k)
+        except (OSError, ValueError, RuntimeError) as e:
+            raise ToolError(str(e) or type(e).__name__) from e
+    return run
 
 def _gate(resolver):
     """The type of a tool's `confirmed` parameter: filled by the write confirm gate, never by the model."""
-    return Annotated[ElicitationResult[confirm.Confirm], Resolve(resolver)]
+    return Annotated[ElicitationResult[confirm.Confirm], Resolve(_readable(resolver))]
 
 
 try:
@@ -31,9 +44,20 @@ mcp = MCPServer(
     instructions=("Binrunner is an assistant editor for Avid Media Composer. Read tools never change a bin. "
                   "Tools with an `apply` flag return a plan unless apply=true; show the plan to the editor "
                   "before applying. A call that changes a project asks the editor to confirm in the client first "
-                  "when the client can ask; if the editor declines, do not retry unless asked. Writes happen only in a configured sandbox project. Project and bin names "
+                  "when the client can ask; if the editor declines, do not retry unless asked. Writes happen only in a configured duplicate project. Project and bin names "
                   "can be partial (e.g. 'MyShow', 'CURRENT CUT')."),
 )
+_register = mcp.tool
+
+
+def _tool(**k):
+    def add(fn):
+        _register(**k)(_readable(fn))
+        return fn
+    return add
+
+
+mcp.tool = _tool
 
 
 @mcp.tool(description="Is Media Composer running, idle, and which project is open. Lists known projects. `client` "
@@ -123,7 +147,7 @@ def transcript_tracker(project: str, bin: str | None = None, sla_hours: float | 
                       "from pair_check). apply=false (default) returns the PLAN only: which pairs, how many head frames each side is "
                       "trimmed by, what gets skipped and why. apply=true WRITES: fresh unmarked subclips + one group per pair into "
                       "Binrunner's own 'BR GROUPS <date>' bin, then verifies every group's sync from the bin file and stops at the "
-                      "first failure. Writes are refused unless the open project is on the sandbox allow-list and Avid is idle. "
+                      "first failure. Writes are refused unless the open project is on the write_projects list and Avid is idle. "
                       "Never touches the source bin (opened read-only), never deletes.")
 def group_pair(project: str, bin: str = "MUSIC", only: list[str] | None = None,
                dest_bin: str | None = None, apply: bool = False,
@@ -170,7 +194,7 @@ def prep_media(project: str = "", mode: str = "pair_mux", bin: str = "MUSIC", on
 @mcp.tool(description="Keep only the live cut in CURRENT CUT: superseded sequences move to OLD CUTS with Avid's own Move "
                       "(same sequence, nothing copied or deleted), then the bin FILES are checked (moved ones in OLD CUTS with the "
                       "same media refs, gone from CURRENT CUT, live cut untouched). Keeps the newest by default or `keep` by name. "
-                      "apply=false (default) returns the plan. Writes only in a sandbox project, one writer at a time; the receipt "
+                      "apply=false (default) returns the plan. Writes only in a duplicate project, one writer at a time; the receipt "
                       "carries the undo.")
 def version_cut(project: str, keep: str | None = None, apply: bool = False,
                 confirmed: _gate(gates.version_cut) = None) -> dict:
@@ -208,7 +232,7 @@ def transcribe(project: str, only: str | None = None, start: bool = False) -> di
 @mcp.tool(description="Pull every bite where someone talks about something: searches the show's transcripts (query = words that "
                       "must all appear, \"quoted phrases\", a|b alternatives; who = a cast name/code from the bible). apply=false "
                       "(default) lists the bites with source TCs. apply=true makes one subclip per bite in 'BR PULLS <date>' "
-                      "(sandbox only, one writer at a time), named '<WHO> | <first words> | <TC>', verified from the bin file.")
+                      "(duplicate project only, one writer at a time), named '<WHO> | <first words> | <TC>', verified from the bin file.")
 def pull(project: str, query: str, who: str | None = None, context_s: float = 1.0, max_bites: int = 40,
          apply: bool = False, confirmed: _gate(gates.pull) = None) -> dict:
     from .pull import pull as run
@@ -293,42 +317,30 @@ def turnover_package(project: str, sequence: str | None = None, apply: bool = Fa
                       "clips go to '<cut bin> - SOURCES', older sequences and sequences from old_cuts_from bins go to OLD "
                       "CUTS, loose root bins (file_into_archive, except keep_root) go to the archive folder, empty and "
                       "Binrunner test bins go to '_BINRUNNER'. Never deletes. apply=false = plan. stage='items' needs Avid "
-                      "open (MoveBinItems, verified from bin files); stage='files' needs Avid closed (whole-bin moves).")
+                      "open (MoveBinItems, verified from bin files); stage='files' needs Avid closed (whole-bin moves). "
+                      "live_cut names the current cut when its date cannot tell (Avid re-dates a bin it saves).")
 def project_tidy(project: str, apply: bool = False, stage: str = "items", old_cuts_from: list[str] | None = None,
-                 file_into_archive: list[str] | None = None, keep_root: list[str] | None = None,
+                 file_into_archive: list[str] | None = None, keep_root: list[str] | None = None, live_cut: str | None = None,
                  confirmed: _gate(gates.project_tidy) = None) -> dict:
     from .projtidy import project_tidy as run
     no = confirm.verdict(confirmed, project, "project_tidy")
     if no:
         return no
     return run(project, apply, stage, old_cuts_from=old_cuts_from or (), file_into_archive=file_into_archive or (),
-               keep_root=keep_root or ())
+               keep_root=keep_root or (), live_cut=live_cut)
 
 
 @mcp.tool(description="Colour + name every sequence by the house bible's sequence_labels: the current cut "
                       "green and renamed Show_YYMMDD_INITIALS (last_change = YYMMDD of its last real change), finals blue "
                       "+ '_FINAL', export copies purple + '_EXPORT', all others red. Skips Trash and _BINRUNNER. "
-                      "apply=false = plan; apply=true (sandbox guard) verifies every change from the bin files.")
-def label_sequences(project: str, show: str, last_change: str, finals: list[str] | None = None, initials: str = "LG",
+                      "apply=false = plan; apply=true (duplicate project only) verifies every change from the bin files.")
+def label_sequences(project: str, show: str, last_change: str, finals: list[str] | None = None, initials: str = "",
                     apply: bool = False, confirmed: _gate(gates.label_sequences) = None) -> dict:
-    from .projtidy import label_plan, apply_labels
-    from .mcapi import MCAPI
-    from .guard import check_write, WriteRefused
-    from . import writer
+    from .projtidy import label_sequences as run
     no = confirm.verdict(confirmed, project, "label_sequences")
     if no:
         return no
-    steps = label_plan(project, show, last_change, finals or (), initials)
-    if not apply:
-        return {"project": project, "mode": "plan only", "changes": [{k: s[k] for k in ("bin", "name", "new_name", "color", "role")} for s in steps]}
-    c = MCAPI(timeout=30.0)
-    try:
-        check_write(c)
-    except WriteRefused as e:
-        return {"project": project, "ok": False, "refused": str(e)}
-    with writer.job("label_sequences", project):
-        res = apply_labels(c, steps)
-    return {"project": project, "ok": all(r["ok"] for r in res), "changed": len(res), "results": res}
+    return run(project, show, last_change, finals or (), initials, apply)
 
 
 @mcp.tool(description="Online cleanup before master/AAF turnover exports (never client previews). Works on an "
@@ -337,7 +349,7 @@ def label_sequences(project: str, show: str, last_change: str, finals: list[str]
                       "wrong-lane clips -> next free track in the lane, new track only if all busy; discard muted clips, muted "
                       "tracks, hidden video above the video monitor, locators; REVERB/MUSIC OPTIONS untouched; gates: integrity, "
                       "lengths, no wrong-lane left; apply=true writes with a backup) | 'verify' (Avid open: open/close twice + "
-                      "track read-back) | 'nulltest' (export + audio null vs reference= .mov of the original). Sandbox only.")
+                      "track read-back) | 'nulltest' (export + audio null vs reference= .mov of the original). Duplicate project only.")
 def online_cleanup(project: str, stage: str = "plan", apply: bool = False, sequence: str | None = None,
                    online: str | None = None, day: str | None = None, reference: str | None = None,
                    confirmed: _gate(gates.online_cleanup) = None) -> dict:
@@ -374,8 +386,8 @@ def music_registry(action: str = "list", project: str | None = None, sequence: s
                       "when it is at most 2 s before the quote and on a pause, else the silence right before the first "
                       "quoted word (max 2 s of air, no earlier words). Both ends are confirmed by a re-listen; what "
                       "cannot be confirmed is flagged. Writes a report; touches no project. stage='build' (apply=true, Avid "
-                      "closed) writes the string-out as a new bin '_BINRUNNER/BR PAPERCUT <date>' in the sandbox project. "
-                      "stage='markers' (apply=true, sandbox open in Avid) puts a Blue cut-in marker on each bite's first "
+                      "closed) writes the string-out as a new bin '_BINRUNNER/BR PAPERCUT <date>' in the duplicate project. "
+                      "stage='markers' (apply=true, duplicate open in Avid) puts a Blue cut-in marker on each bite's first "
                       "quoted word. plan_file: .json list of {interview, quote, [quote_end], [in], [out], [speaker]}.")
 def paper_cut_in(project: str, plan_file: str | None = None, stage: str = "plan", apply: bool = False,
                  name: str = "PAPERCUT", run: str | None = None, source_bin: str | None = None,
@@ -393,7 +405,7 @@ def paper_cut_in(project: str, plan_file: str | None = None, stage: str = "plan"
                       "member), then cuts each bite clean from its words like paper_cut_in (in on the first word, out "
                       "after the last, both re-listened) and marks each cut-in. stage='plan' writes a report only; "
                       "stage='build' (apply=true, Avid closed) writes a new bin '_BINRUNNER/BR STRINGOUT <date>' in the "
-                      "sandbox; stage='markers' (apply=true, sandbox open in Avid) adds the cut-in markers.")
+                      "duplicate; stage='markers' (apply=true, duplicate open in Avid) adds the cut-in markers.")
 def stringout(project: str, query: str, who: str | None = None, stage: str = "plan", apply: bool = False,
               name: str | None = None, max_bites: int = 40, run: str | None = None,
               confirmed: _gate(gates.stringout) = None) -> dict:
@@ -504,12 +516,12 @@ def bite_ledger(project: str, sequence: str | None = None, who: str | None = Non
     return run(project, sequence=sequence, who=who, write_file=write_file)
 
 
-@mcp.tool(description="Read-only: does a sandbox still hold the real project's cuts? Compares every sequence in both "
+@mcp.tool(description="Read-only: does a duplicate project still hold the real project's cuts? Compares every sequence in both "
                       "projects (matched by mob id) by edit structure (per-track components, positions, lengths, source "
-                      "clips). Run before trusting any sandbox export; drift = something edited the sandbox cut.")
-def sandbox_drift(sandbox: str, real: str) -> dict:
-    from .drift import sandbox_drift as run
-    return run(sandbox, real)
+                      "clips). Run before trusting any export from the duplicate; drift = something edited the duplicate project cut.")
+def duplicate_drift(duplicate: str, real: str) -> dict:
+    from .drift import duplicate_drift as run
+    return run(duplicate, real)
 
 
 @mcp.tool(description="Move Avid's '<cut>.Exported.NN' copies (left by AAF exports) out of the cut bins into the "
@@ -526,7 +538,7 @@ def tidy_exports(project: str, apply: bool = False, confirmed: _gate(gates.tidy_
 @mcp.tool(description="Multicam-style group clips for 2+ angles of the same moment, synced from the AUDIO (camera "
                       "timecodes rarely agree). Setups come from clip-name prefixes (SETUP_A, SETUP_B...) or are listed. "
                       "Each angle is measured against the first; an unsure angle sends its setup to REVIEW. apply=true "
-                      "(sandbox only) builds subclips + groups in a 'BR GROUPS' bin and verifies every angle's sync point.")
+                      "(duplicate project only) builds subclips + groups in a 'BR GROUPS' bin and verifies every angle's sync point.")
 def group_angles(project: str, bin: str, setups: list[dict] | None = None, dest_bin: str | None = None,
                  apply: bool = False, confirmed: _gate(gates.group_angles) = None) -> dict:
     from .multigroup import group_angles as run
@@ -539,7 +551,7 @@ def group_angles(project: str, bin: str, setups: list[dict] | None = None, dest_
     return out
 
 
-@mcp.tool(description="AMA-link local media files into a Binrunner 'BR ' bin (sandbox only; never the NAS, never copies).")
+@mcp.tool(description="AMA-link local media files into a Binrunner 'BR ' bin (duplicate project only; never the NAS, never copies).")
 def link_media(project: str, files: list[str], bin: str | None = None, apply: bool = False,
                confirmed: _gate(gates.link_media) = None) -> dict:
     from .multigroup import link_media as run
@@ -564,7 +576,15 @@ def bible_show(project: str) -> dict:
     return tools.bible_show(project)
 
 
+def tool_path():
+    """Apps started from the Dock (Claude Desktop) hand over a bare PATH: add where Homebrew puts ffmpeg."""
+    have = os.environ.get("PATH", "").split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join([p for p in have if p]
+                                         + [p for p in ("/opt/homebrew/bin", "/usr/local/bin") if p not in have])
+
+
 def main():
+    tool_path()
     mcp.run("stdio")
 
 

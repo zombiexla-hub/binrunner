@@ -140,7 +140,7 @@ def sequence_map(bin_path, name=None, mob_id=None):
                                 tc0 = int(x.start or 0)
                                 pdx = getattr(x, "property_data", {}) or {}
                                 # OMF TCCP flags bit 0 = drop frame (pyavb leaves it undecoded: "drop ??").
-                                # UNVERIFIED on a known-DF Avid sequence (none on the M4 as of 2026-11-07).
+                                # UNVERIFIED on a known-DF Avid sequence (none on the test Mac as of 2026-11-07).
                                 tc_drop = bool(int(pdx.get("flags") or 0) & 1)
                                 tc_fps = pdx.get("fps") or pdx.get("frames_per_second")
                         continue
@@ -241,7 +241,7 @@ def followup(notes, old, new, fps=25, win_s=3):
     return rows
 
 
-# ---------------------------------------------------------------- plan / apply (live, sandbox only)
+# ---------------------------------------------------------------- plan / apply (live, duplicate project only)
 def _colors(name):
     lc = (biblemod.load(name) or {}).get("notes_in"); lc = lc if isinstance(lc, dict) else {}
     return lc.get("timed_color", "Blue"), lc.get("approx_color", "White")
@@ -274,7 +274,7 @@ def plan(project, notes_file, sequence, author="Notes", fps=25):
                       "color": approx_c if approx else timed_c,
                       "comment": (f"[{author} {n['id']}{' ~' + n['anchor'] if approx else ''}] " + n["text"])[:500]})
     stamp = dt.date.fromtimestamp(paths.now()).strftime("%y%m%d")
-    return {"project": name, "notes_file": notes_file, "author": author, "sequence": sequence, "source_bin": b["path"],
+    return {"project": name, "project_path": root, "notes_file": notes_file, "author": author, "sequence": sequence, "source_bin": b["path"],
             "sequence_mob": sm["mob_id"], "length": sm["length"], "tc_start": sm["tc_start"], "notes": notes,
             "markers": marks, "warnings": warnings,
             "copy_name": f"{sequence.split('.Copy')[0]}_NOTES_{re.sub(r'[^A-Za-z0-9]+', '', author)}_{stamp}",
@@ -299,85 +299,99 @@ def _markers(c, mob):
     return [x for body in g for x in (body.get("info") or body.get("markers") or [])]
 
 
+def _go(p, again):
+    from .livebins import planned
+    with planned(p, again):
+        return apply(p)
+
+
 def apply(p):
-    """Live, sandbox only. Idempotent: an existing copy is reused and a note already placed is not placed twice.
+    """Live, duplicate project only. Idempotent: an existing copy is reused and a note already placed is not placed twice.
     2026-11-05 lesson: AddMarkers answers 'Completed' and silently drops markers without `length`; so every
     marker carries length=1 and the result is counted back by its comment tag, never trusted from the reply."""
     from .mcapi import MCAPI
     from .guard import check_write, WriteRefused
+    from .livebins import LiveBinError, Session, own_bin
     from . import writer
-    import glob
+    if not p["markers"]:
+        return {"ok": False, "refused": "none of the notes has a place in this cut, so there is nothing to mark"
+                + (": " + "; ".join(p["warnings"][:3]) if p.get("warnings") else "")}
     t0 = time.time()
-    c = MCAPI(timeout=15.0)
-    try:
-        proj_path = check_write(c)
-    except WriteRefused as e:
-        return {"ok": False, "refused": str(e)}
-    if os.path.basename(os.path.normpath(proj_path)) != p["project"]:
-        return {"ok": False, "refused": f"open project is not {p['project']!r}"}
     tag = f"[{p['author']} "
     rec = {"notes": len(p["notes"]), "markers_planned": len(p["markers"])}
-    src = p["source_bin"]
-    with writer.job("notes_in", p["project"]) as j:
-        wins = lambda: {w.get("name") for w in c.call("GetListOfWindows", {}).get("body", {}).get("windows", [])}
-        opened = []
-        def ensure_open(bp, ro=False):
-            if os.path.splitext(os.path.basename(bp))[0] not in wins():
-                c.call("OpenBin", {"bin_path": bp, "read_only": ro}); time.sleep(2.0); opened.append(bp)
-        ensure_open(src)
-        orig = api_id(p["sequence_mob"])
-        orig_before = len(_markers(c, orig))
-        hits = glob.glob(os.path.join(proj_path, "**", p["dest_bin"] + ".avb"), recursive=True)
-        if not hits:
-            c.call("CreateBin", {"folder_path": "", "bin_name": p["dest_bin"], "option": "FloatBin"}); time.sleep(2.0)
-            hits = glob.glob(os.path.join(proj_path, "**", p["dest_bin"] + ".avb"), recursive=True)
-        dest = hits[0]
-        ensure_open(dest)
-        have = [i for i in c.stream("GetListOfBinItems", {"bin_path": dest, "bin_flags": ["sequences"]})
-                if i.get("mob_name") == p["copy_name"]]
-        if have:
-            new = have[0]["mob_id"]; rec["copy"] = "reused"
-        else:
-            j.step("duplicate")
-            d = c.call("DuplicateBinItems", {"bin_path": src, "mob_id": [orig]})
-            ids = d.get("body", {}).get("mob_id") or []
-            if len(ids) != 1 or norm_id(ids[0]) == norm_id(orig):
-                return {**rec, "ok": False, "error": f"DuplicateBinItems returned {ids!r}"}
-            new = ids[0]; time.sleep(1.0)
-            c.call("MoveBinItems", {"source_bin_path": src, "destination_bin_path": dest, "mob_id": [new]}); time.sleep(1.0)
-            c.call("SetMobInfo", {"mob_id": new, "column": {"column_name": "Name", "column_value": p["copy_name"]}})
-            rec["copy"] = "made"
-        rec["copy_mob"] = new
-        j.step("markers")
-        placed = {m.get("comment") for m in _markers(c, new) if (m.get("comment") or "").startswith(tag)}
-        todo = [m for m in p["markers"] if m["comment"] not in placed]
-        if todo:
-            info = [{"name": p["author"], "track_label": {"type": "TRACKTYPE_PICTURE", "number": 1}, "offset": m["frame"],
-                     "length": 1, "comment": m["comment"], "color": m["color"], "user": "Binrunner"} for m in todo]
-            c.call("AddMarkers", {"mob_id": new, "info": info}); time.sleep(1.0)
-        mine = [m for m in _markers(c, new) if (m.get("comment") or "").startswith(tag)]
-        want = {(m["frame"], m["comment"]) for m in p["markers"]}
-        got = {(int(m.get("offset", -1)), m.get("comment")) for m in mine}
-        rec.update(markers_added_now=len(todo), markers_on_copy=len(mine), missing=sorted(f for f, _ in want - got),
-                   original_markers_before=orig_before, original_markers_after=len(_markers(c, orig)))
-        j.step("flush")
-        for bp in reversed(opened):
-            try:
-                c.call("CloseBin", {"bin_path": bp}); time.sleep(2.0)
-            except Exception as e:
-                rec.setdefault("flush_notes", []).append(f"{os.path.basename(bp)}: {type(e).__name__}")
-        o = binread.read_bin(src, with_media=False)
-        rec["original_still_in_source"] = any(norm_id(i.mob_id) == norm_id(orig) for i in o.items)
-        rec["copy_left_in_source"] = any(norm_id(i.mob_id) == norm_id(new) for i in o.items)
-        rec["copy_in_dest"] = [i.name for i in binread.read_bin(dest, with_media=False).items if norm_id(i.mob_id) == norm_id(new)]
-        rec["dest_path"] = dest
+    root, src, orig = p["project_path"], p["source_bin"], api_id(p["sequence_mob"])
+    try:
+        with writer.job("notes_in", p["project"]) as j:
+            c = MCAPI(timeout=15.0)
+            check_write(c, root)
+            dest, _ = own_bin(c, root, p["dest_bin"])
+            rec["dest_path"] = dest
+            with Session(c, root, "notes_in", [src, dest]) as s:
+                rec["backup"] = s.backup
+                src_before = _ids(src)
+                s.open(src)
+                s.open(dest)
+                orig_before = len(_markers(c, orig))
+                have = [i for i in c.stream("GetListOfBinItems", {"bin_path": dest, "bin_flags": ["sequences"]})
+                        if i.get("mob_name") == p["copy_name"]]
+                if len(have) > 1:
+                    raise LiveBinError(f"{len(have)} sequences are called {p['copy_name']!r} in {p['dest_bin']}; rename one first")
+                if have:
+                    new = have[0]["mob_id"]; rec["copy"] = "reused"
+                else:
+                    j.step("duplicate")
+                    d = s.change("DuplicateBinItems", {"bin_path": src, "mob_id": [orig]}, p["copy_name"])
+                    ids = d.get("body", {}).get("mob_id") or []
+                    if len(ids) != 1 or norm_id(ids[0]) == norm_id(orig):
+                        raise RuntimeError(f"DuplicateBinItems returned {ids!r}")
+                    new = rec["copy_mob"] = ids[0]
+                    s.record("copy made", new)
+                    s.change("MoveBinItems", {"source_bin_path": src, "destination_bin_path": dest, "mob_id": [new]}, new)
+                    s.change("SetMobInfo", {"mob_id": new, "column": {"column_name": "Name", "column_value": p["copy_name"]}}, new)
+                    rec["copy"] = "made"
+                rec["copy_mob"] = new
+                j.step("markers")
+                placed = {m.get("comment") for m in _markers(c, new) if (m.get("comment") or "").startswith(tag)}
+                todo = [m for m in p["markers"] if m["comment"] not in placed]
+                if todo:
+                    info = [{"name": p["author"], "track_label": {"type": "TRACKTYPE_PICTURE", "number": 1}, "offset": m["frame"],
+                             "length": 1, "comment": m["comment"], "color": m["color"], "user": "Binrunner"} for m in todo]
+                    s.change("AddMarkers", {"mob_id": new, "info": info}, f"{len(todo)} locators on {new}")
+                mine = [m for m in _markers(c, new) if (m.get("comment") or "").startswith(tag)]
+                want = {(m["frame"], m["comment"]) for m in p["markers"]}
+                got = {(int(m.get("offset", -1)), m.get("comment")) for m in mine}
+                rec.update(markers_added_now=len(todo), markers_on_copy=len(mine), missing=sorted(f for f, _ in want - got),
+                           original_markers_before=orig_before, original_markers_after=len(_markers(c, orig)))
+                j.step("flush")
+                s.save(src, wait=not have)
+                s.save(dest)
+                left, there = _ids(src), _ids(dest)
+                rec["original_still_in_source"] = norm_id(orig) in left
+                rec["copy_left_in_source"] = norm_id(new) in left
+                rec["source_unchanged"] = left == src_before
+                rec["copy_in_dest"] = [there[norm_id(new)]] if norm_id(new) in there else []
+            rec["flush_notes"] = s.notes
+    except (WriteRefused, LiveBinError, writer.WriterBusy) as e:
+        if "copy" not in rec and "copy_mob" not in rec:
+            return {**rec, "ok": False, "refused": str(e)}
+        return {**rec, "ok": False, "error": str(e)}
+    except Exception as e:
+        return {**rec, "ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"
+                + (" (the copy is in the project: copy_mob)" if rec.get("copy_mob") else "")}
     rec["ok"] = (not rec["missing"] and rec["markers_on_copy"] == len(p["markers"])
                  and rec["original_markers_before"] == rec["original_markers_after"]
-                 and rec["original_still_in_source"] and not rec["copy_left_in_source"] and bool(rec["copy_in_dest"]))
+                 and rec["source_unchanged"] and rec["original_still_in_source"] and not rec["copy_left_in_source"] and bool(rec["copy_in_dest"]))
     rec["seconds"] = round(time.time() - t0, 1)
     store.log_run(store.connect(), "notes_in", p["project"], t0, rec["ok"],
                   f"{rec['markers_on_copy']}/{len(p['markers'])} locators on {p['copy_name']}", rec)
     return rec
+
+
+def _ids(path):
+    s = binread.read_bin(path, with_media=False)
+    if s.error:
+        raise RuntimeError(f"cannot read {os.path.basename(path)}: {s.error}")
+    return {norm_id(i.mob_id): i.name for i in s.items}
 
 
 def write_checklist(p, follow=None):
@@ -409,6 +423,9 @@ def notes_in(project, notes_file, sequence, author="Notes", apply_=False, compar
             follow = followup(p["notes"], old, newm)
             out["followup"] = [{k: r.get(k) for k in ("id", "tc", "kind", "status", "why")} for r in follow]
     if apply_:
-        out["applied"] = apply(p)
+        from . import confirm
+        changed = confirm.changed_since_yes("notes_in", project, p)
+        out["applied"] = {"ok": False, "refused": changed} if changed else _go(p, lambda: plan(project, notes_file, sequence, author))
+        out["ok"] = out["applied"]["ok"]
     out["checklist"] = write_checklist(p, follow)
     return out

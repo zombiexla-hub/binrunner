@@ -4,11 +4,11 @@ Rule (11-13 crash): after an edit, no stored object may gain a second owner.
 Avid frees owned objects on CloseBin; two owners -> double free -> SIGSEGV.
 """
 from __future__ import annotations
-from collections import defaultdict
+from collections import Counter, defaultdict
 import avb
-from avb.core import AVBObject, AVBPropertyData
+from avb.core import AVBObject, AVBPropertyData, AVBRefList
 
-NODE = (AVBObject, AVBPropertyData)  # both can be stored objects with an instance_id
+NODE = (AVBObject, AVBPropertyData, AVBRefList)  # both can be stored objects with an instance_id
 
 
 def _children(value):
@@ -50,7 +50,9 @@ def owner_map(path: str) -> dict[int, list[tuple[int, str, str]]]:
                     continue
                 seen.add(iid)
                 owner_iid, owner_cls = iid, type(obj).__name__
-            props = obj.items() if isinstance(obj, AVBPropertyData) else obj.property_data.items()
+            props = (obj.items() if isinstance(obj, AVBPropertyData)
+                     else [("item", list(obj))] if isinstance(obj, AVBRefList)      # a stored list, e.g. ParameterList
+                     else obj.property_data.items())
             for name, val in list(props):
                 for ch in _children(val):
                     ciid = _iid(ch)
@@ -64,9 +66,16 @@ def shared(owners) -> dict[int, list]:
     return {i: o for i, o in owners.items() if len(o) > 1}
 
 
+def _kinds(sh):
+    """Shared objects described by who holds them. pyavb numbers objects anew on every write, so the numbers of two
+    files cannot be compared."""
+    return Counter(tuple(sorted((cls, name) for _, cls, name in o)) for o in sh.values())
+
+
 def compare(before: str, after: str) -> dict:
-    """Pass if the edited file has no more multi-owned objects than the original."""
+    """Pass if the edited file has no multi-owned object of a kind (classes and slots that hold it) the original did
+    not have, and no more of any kind."""
     b, a = shared(owner_map(before)), shared(owner_map(after))
-    new = {i: o for i, o in a.items() if i not in b or len(o) > len(b[i])}
+    new = _kinds(a) - _kinds(b)
     return {"before_shared": len(b), "after_shared": len(a),
-            "new_shared": new, "ok": len(a) <= len(b) and not new}
+            "new_shared": {" + ".join(f"{c}.{n}" for c, n in k): v for k, v in new.items()}, "ok": not new}

@@ -13,18 +13,18 @@ The 6:22 temp-cue job that started this project. Most pairs do NOT line up by ti
   4. Verify by STRUCTURE (pyavb on a temp copy of the bin): the master frame each side plays at group
      t=0 must differ by exactly the measured offset. The first failure stops the run.
 
-Rules: writes only when guard.check_write allows the open project (sandbox allow-list, Idle);
+Rules: writes only when guard.check_write allows the open project (write_projects list, Idle);
 writes only into a bin whose name starts with "BR " that Binrunner created; the source bin is only
 ever opened read-only; nothing is deleted or relinked; the receipt names everything that was made.
 `apply=False` returns the plan and touches nothing.
 """
 import datetime as dt
-import glob, os, shutil, subprocess, tempfile, time
+import os, shutil, subprocess, tempfile, time
 
-from . import binread, project as proj, store, tools
+from . import project as proj, store, tools
 from .guard import check_write, WriteRefused
 from .mcapi import MCAPI
-from .mobid import norm_id, same
+from .mobid import same
 
 GROUP_CMD = 1816
 BR_PREFIX = "BR "
@@ -66,7 +66,8 @@ def _windows(c):
 
 
 def _window_for(c, bin_name):
-    hit = [w for w in _windows(c) if bin_name in (w.get("name") or "")]
+    wins = [w for w in _windows(c) if w.get("type") in (None, "Bins")]
+    hit = [w for w in wins if w.get("name") == bin_name] or [w for w in wins if bin_name in (w.get("name") or "")]
     return hit[0].get("id") if hit else None
 
 
@@ -95,11 +96,21 @@ def _activate_avid():
 
 def _key(name):
     s = {"return": "keystroke return", "escape": "key code 53"}[name]
-    subprocess.run(["osascript", "-e", f'tell application "System Events" to {s}'], capture_output=True, timeout=10)
+    _osa(f'tell application "System Events" to {s}')
+
+
+NO_CONTROL = ("macOS does not let this app press Return in Avid's Group Clips dialog. Look for a macOS pop-up that asks, or "
+              "allow the app that runs Binrunner in System Settings > Privacy & Security, under Automation (System Events) and "
+              "under Accessibility")
 
 
 def _osa(script):
-    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=15)
+    try:
+        r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        raise GroupRefused(NO_CONTROL)
+    if r.returncode and ("-1743" in r.stderr or "-25211" in r.stderr or "not allowed" in r.stderr or "Not authorized" in r.stderr):
+        raise GroupRefused(NO_CONTROL)
     return (r.stdout or "").strip()
 
 
@@ -127,6 +138,16 @@ def _dialog_key(name, tries=3):
         if not _dialog_up():
             return True
     return not _dialog_up()
+
+
+def _clear_dialog(rc):
+    """A dialog that opened late must not be left blocking Avid (and the API) for the editor."""
+    try:
+        if _dialog_up():
+            rc["notes"].append("a Group Clips dialog was still up after the run; cancelled it" if _dialog_key("escape")
+                               else "a Group Clips dialog is STILL UP and could not be cancelled - press Escape in Avid")
+    except GroupRefused:
+        rc["notes"].append("macOS did not let Binrunner look for an open Group Clips dialog: check Avid")
 
 
 def _fire_group(c, dest, mob_ids, win):
@@ -258,8 +279,9 @@ def plan(project, bin_name="MUSIC", only=None, dest_bin=None):
     dest_name = dest_bin or f"{BR_PREFIX}GROUPS {dt.datetime.now():%y%m%d}"
     if not dest_name.startswith(BR_PREFIX):
         raise GroupRefused(f"destination bin must start with {BR_PREFIX!r} (Binrunner writes only into its own bins)")
-    existing = glob.glob(os.path.join(root, "**", dest_name + ".avb"), recursive=True)
-    done = inspect_groups(existing[0]) if existing else []
+    from .livebins import find_bin
+    existing = find_bin(root, dest_name)
+    done = inspect_groups(existing) if existing else []
     jobs, skipped = [], []
     for r in pc["results"]:
         o, i = r["original"], r["instrumental"]
@@ -287,113 +309,41 @@ def plan(project, bin_name="MUSIC", only=None, dest_bin=None):
         if abs(tr["residual_ms"]) > MAX_RESIDUAL_MS:
             job["notes"].append(f"sub-frame remainder {tr['residual_ms']:+.1f} ms (groups are frame-accurate)")
         jobs.append(job)
-    return {"project": name, "source_bin": src_bin, "dest_bin": dest_name, "dest_exists": bool(existing),
+    return {"project": name, "project_path": root, "source_bin": src_bin, "dest_bin": dest_name, "dest_exists": bool(existing),
             "jobs": jobs, "skipped": skipped, "pairs_checked": pc["pairs"], "seconds": round(time.time() - t0, 1)}
 
 
 # ---------- apply ----------
 def apply(plan_, stop_on_fail=True):
-    """Execute a plan against the live sandbox. Returns the receipt."""
+    """Execute a plan against the live duplicate. Returns the receipt."""
+    from .livebins import LiveBinError, Session, own_bin
     t0 = time.time()
-    c = MCAPI(timeout=10.0)
-    try:
-        proj_path = check_write(c)
-    except WriteRefused as e:
-        raise GroupRefused(str(e))
-    if os.path.basename(os.path.normpath(proj_path)) != plan_["project"]:
-        raise GroupRefused(f"open project is {os.path.basename(os.path.normpath(proj_path))!r}, plan is for {plan_['project']!r}")
     receipt = {"project": plan_["project"], "dest_bin": plan_["dest_bin"], "made": [], "failed": [], "skipped": plan_["skipped"],
                "notes": [], "started": dt.datetime.now().isoformat(timespec="seconds")}
     if not plan_["jobs"]:
         receipt["notes"].append("nothing to do"); return receipt
-    con = store.connect()
-    src = plan_["source_bin"]
-    dest_name = plan_["dest_bin"]
-    # destination bin: Binrunner's own, created if missing (project-relative path "" = project root)
-    hits = glob.glob(os.path.join(proj_path, "**", dest_name + ".avb"), recursive=True)
-    if not hits:
-        c.call("CreateBin", {"folder_path": "", "bin_name": dest_name, "option": "FloatBin"})
-        time.sleep(2.0)
-        hits = glob.glob(os.path.join(proj_path, "**", dest_name + ".avb"), recursive=True)
-        if not hits:
-            raise GroupRefused(f"CreateBin {dest_name!r} produced no .avb")
-        receipt["notes"].append(f"created bin {dest_name}")
-    dest = hits[0]
-    receipt["dest_path"] = dest
-    if not _window_for(c, dest_name):
-        c.call("OpenBin", {"bin_path": dest, "read_only": False}); time.sleep(2.0)
-    win = _window_for(c, dest_name)
-    src_was_open = bool(_window_for(c, os.path.splitext(os.path.basename(src))[0]))
-    if not src_was_open:
-        c.call("OpenBin", {"bin_path": src, "read_only": True}); time.sleep(2.0)
+    root, src, dest_name = plan_["project_path"], plan_["source_bin"], plan_["dest_bin"]
+    c, groups = MCAPI(timeout=10.0), {}
     try:
-        masters = _items(c, src, "masterClips")
-        have_subs = _items(c, dest, "subclips")
-        for job in plan_["jobs"]:
-            rec = {k: job[k] for k in ("original", "instrumental", "offset_s", "offset_frames", "residual_ms", "ncc", "media")}
-            rec["subclips"], rec["notes"] = {}, list(job["notes"])
-            try:
-                # 1. subclips (heads = sync point), reuse if a previous run left them
-                for role, cname in (("orig", job["original"]), ("inst", job["instrumental"])):
-                    sub_name = job["subclips"][role]
-                    if sub_name in have_subs:
-                        rec["subclips"][role] = {"name": sub_name, "mob_id": have_subs[sub_name], "reused": True}; continue
-                    mid = masters.get(cname)
-                    if not mid:
-                        raise RuntimeError(f"{cname!r} not listed in the open source bin")
-                    length = job["orig_len"] if role == "orig" else job["inst_len"]
-                    body = {"destination_bin_path": dest, "mob_id": mid, "use_clip_bounds": False, "use_marks_bounds": False,
-                            "head_frame": job[role], "end_frame": int(length) - 1, "retain_marks": False, "retain_markers": False,
-                            "create_new_sequence": False, "enabled_tracks_only": False, "clip_name": sub_name}
-                    r = c.call("CreateSubClip", body).get("body", {})
-                    if not r.get("mob_id"):
-                        raise RuntimeError(f"CreateSubClip returned no mob for {sub_name!r}")
-                    rec["subclips"][role] = {"name": r.get("clip_name") or sub_name, "mob_id": r["mob_id"], "head_frame": job[role]}
-                    have_subs[sub_name] = r["mob_id"]
-                    time.sleep(0.6)
-                # 2. group: select both, make the bin active, Group Clips, Return
-                before = set(_items(c, dest, "groups"))
-                if not _fire_group(c, dest, [rec["subclips"]["orig"]["mob_id"], rec["subclips"]["inst"]["mob_id"]], win):
-                    raise RuntimeError("Group Clips dialog did not open after two tries (Avid not frontmost?); nothing grouped")
-                if not _dialog_key("return"):
-                    _dialog_key("escape")
-                    raise RuntimeError("dialog did not close on Return; cancelled")
-                _wait(c, False, 20)
-                _wait_idle(c)
-                time.sleep(1.0)
-                new = [g for g in _items(c, dest, "groups") if g not in before]
-                if not new:
-                    raise RuntimeError("no new group appeared after Group Clips")
-                rec["group"] = new[0]
-                rec["status"] = "made"
-                receipt["made"].append(rec)
-            except Exception as e:
-                rec["status"] = "failed"; rec["error"] = f"{type(e).__name__}: {str(e)[:300]}"
-                receipt["failed"].append(rec)
-                if stop_on_fail:
-                    receipt["notes"].append("stopped at the first failure"); break
-    finally:
-        # a dialog that opened late must not be left blocking Avid (and the API) for the editor
-        if _dialog_up():
-            receipt["notes"].append("a Group Clips dialog was still up after the run; cancelled it" if _dialog_key("escape")
-                                    else "a Group Clips dialog is STILL UP and could not be cancelled - press Escape in Avid")
-        _wait(c, False, 15)
-        try:
-            if not src_was_open:
-                c.call("CloseBin", {"bin_path": src})
-        except Exception as e:
-            receipt["notes"].append(f"could not close the source bin: {type(e).__name__}")
-    # 3. flush OUR bin only (close/reopen), then verify every new group by structure
-    mt0 = os.path.getmtime(dest)
-    try:
-        c.call("CloseBin", {"bin_path": dest}); time.sleep(2.5)
-        c.call("OpenBin", {"bin_path": dest, "read_only": False}); time.sleep(2.0)
-    except Exception as e:
-        receipt["notes"].append(f"flush (close/reopen) hit an error: {type(e).__name__}: {str(e)[:120]}")
-    receipt["flushed"] = os.path.getmtime(dest) != mt0
-    if not receipt["flushed"]:
-        receipt["notes"].append("bin did not change on disk after close/reopen; verification may read a stale file")
-    groups = {g["name"]: g for g in inspect_groups(dest)}
+        check_write(c, root)
+        _dialog_up()                                      # macOS permission: find out before anything is made
+        dest, created = own_bin(c, root, dest_name)       # Binrunner's own bin, at the top of the project
+        if created:
+            receipt["notes"].append(f"created bin {dest_name}")
+        receipt["dest_path"] = dest
+        with Session(c, root, "group_pair", [src, dest]) as s:
+            receipt["backup"] = s.backup
+            s.show(dest)
+            _build(c, s, plan_, src, dest, dest_name, receipt, stop_on_fail)
+            receipt["flushed"] = s.save(dest)
+            if not receipt["flushed"]:
+                receipt["notes"].append("the bin file did not change after closing the bin; the check below may read an old file")
+            groups = {g["name"]: g for g in inspect_groups(dest)}
+        receipt["notes"] += s.notes
+    except (WriteRefused, LiveBinError) as e:
+        if "backup" not in receipt:                       # nothing was made yet
+            raise GroupRefused(str(e))
+        receipt["notes"].append(f"stopped: {e}")          # what was made stays listed, as not verified
     jobs_by_pair = {(j["original"], j["instrumental"]): j for j in plan_["jobs"]}
     still_ok = []
     for rec in receipt["made"]:
@@ -415,8 +365,65 @@ def apply(plan_, stop_on_fail=True):
     receipt["seconds"] = round(time.time() - t0, 1)
     receipt["summary"] = (f"{len(receipt['made'])} group(s) made and verified in {dest_name}; {len(receipt['failed'])} failed; "
                           f"{len(receipt['skipped'])} skipped")
-    store.log_run(con, "group_pair", plan_["project"], t0, not receipt["failed"], receipt["summary"], receipt)
+    store.log_run(store.connect(), "group_pair", plan_["project"], t0, not receipt["failed"], receipt["summary"], receipt)
     return receipt
+
+
+def _build(c, s, plan_, src, dest, dest_name, receipt, stop_on_fail):
+    """The live part of apply(), inside its Session: subclips, then one group per pair, into `receipt`."""
+    s.open(dest)
+    win = _window_for(c, dest_name)
+    s.open(src, read_only=True)
+    try:
+        masters = _items(c, src, "masterClips")
+        have_subs = _items(c, dest, "subclips")
+        for job in plan_["jobs"]:
+            rec = {k: job[k] for k in ("original", "instrumental", "offset_s", "offset_frames", "residual_ms", "ncc", "media")}
+            rec["subclips"], rec["notes"] = {}, list(job["notes"])
+            try:
+                # 1. subclips (heads = sync point), reuse if a previous run left them
+                for role, cname in (("orig", job["original"]), ("inst", job["instrumental"])):
+                    sub_name = job["subclips"][role]
+                    if sub_name in have_subs:
+                        rec["subclips"][role] = {"name": sub_name, "mob_id": have_subs[sub_name], "reused": True}; continue
+                    mid = masters.get(cname)
+                    if not mid:
+                        raise RuntimeError(f"{cname!r} not listed in the open source bin")
+                    length = job["orig_len"] if role == "orig" else job["inst_len"]
+                    body = {"destination_bin_path": dest, "mob_id": mid, "use_clip_bounds": False, "use_marks_bounds": False,
+                            "head_frame": job[role], "end_frame": int(length) - 1, "retain_marks": False, "retain_markers": False,
+                            "create_new_sequence": False, "enabled_tracks_only": False, "clip_name": sub_name}
+                    r = s.change("CreateSubClip", body, sub_name).get("body", {})
+                    if not r.get("mob_id"):
+                        raise RuntimeError(f"CreateSubClip returned no mob for {sub_name!r}")
+                    rec["subclips"][role] = {"name": r.get("clip_name") or sub_name, "mob_id": r["mob_id"], "head_frame": job[role]}
+                    have_subs[sub_name] = r["mob_id"]
+                # 2. group: select both, make the bin active, Group Clips, Return
+                before = set(_items(c, dest, "groups"))
+                s.check()
+                s.record("Group Clips", list(rec["subclips"].values()), "asked")
+                if not _fire_group(c, dest, [rec["subclips"]["orig"]["mob_id"], rec["subclips"]["inst"]["mob_id"]], win):
+                    raise RuntimeError("Group Clips dialog did not open after two tries (Avid not frontmost?); nothing grouped")
+                if not _dialog_key("return"):
+                    _dialog_key("escape")
+                    raise RuntimeError("dialog did not close on Return; cancelled")
+                _wait(c, False, 20)
+                _wait_idle(c)
+                time.sleep(1.0)
+                new = [g for g in _items(c, dest, "groups") if g not in before]
+                if not new:
+                    raise RuntimeError("no new group appeared after Group Clips")
+                rec["group"] = new[0]
+                rec["status"] = "made"
+                receipt["made"].append(rec)
+            except Exception as e:
+                rec["status"] = "failed"; rec["error"] = f"{type(e).__name__}: {str(e)[:300]}"
+                receipt["failed"].append(rec)
+                if stop_on_fail:
+                    receipt["notes"].append("stopped at the first failure"); break
+    finally:
+        _clear_dialog(receipt)
+        _wait(c, False, 15)
 
 
 def group_pair(project, bin_name="MUSIC", only=None, dest_bin=None, apply_=False):
@@ -424,9 +431,14 @@ def group_pair(project, bin_name="MUSIC", only=None, dest_bin=None, apply_=False
     if not apply_:
         p["mode"] = "plan only (apply=true to build)"
         return p
-    from . import writer
+    from . import confirm, writer
+    from .livebins import planned
+    changed = confirm.changed_since_yes("group_pair", project, p)
+    if changed:
+        return {**p, "refused": changed, "failed": True}
     try:
         with writer.job("group_pair", p.get("project")):
-            return apply(p)
-    except writer.WriterBusy as e:
+            with planned(p, lambda: plan(project, bin_name, only, dest_bin)):
+                return apply(p)
+    except (GroupRefused, writer.WriterBusy) as e:
         return {**p, "refused": str(e), "failed": True}

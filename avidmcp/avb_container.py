@@ -13,7 +13,7 @@ Two jobs:
                            ATve) and BIN_GUID. pyavb writes none of them and shutil.copy2 on macOS copies
                            none of them, so a pyavb-written bin opens in Avid with a default view.
 """
-import ctypes, ctypes.util, os, struct, sys
+import ctypes, ctypes.util, filecmp, os, shutil, struct, sys, tempfile
 from collections import Counter
 
 MAGIC = b"Domain"
@@ -134,6 +134,10 @@ def read(path):
             out["root_class"] = seq[root - 1]
             if out["root_class"] == "ABIN" and root_body:
                 out.update(_abin_head(data, *root_body))
+                if out.get("abin_problem"):
+                    prob.append(out["abin_problem"])
+            else:
+                prob.append(f"the root object is {out['root_class']!r}, not a bin (ABIN)")
         if r.pos < len(data):
             out["trailing_bytes"] = len(data) - r.pos
             prob.append(f"{len(data) - r.pos} byte(s) after the last object record")
@@ -254,6 +258,7 @@ LARGE_BIN_OBJECTS = 0x7fff
 
 def _abin_head(data, pos, ln, le):
     end = "<" if le else ">"
+    data, pos = data[pos:pos + ln], 0                # never read past this object into the next one
     try:
         if data[pos] != 0x02:
             return {"abin_problem": f"ABIN body starts with {data[pos]:#04x}, expected tag 0x02"}
@@ -299,10 +304,49 @@ def copy_type_only(dst):
     return finder_type(dst)
 
 
+def put_file(new, dst, sidecar_from=None, overwrite=False):
+    """Put `new` at `dst` in one step: a full copy is made beside `dst` first, so a crash or a full disk leaves either
+    the old file or the new one, never half of one. overwrite=False never replaces a file that appeared meanwhile.
+    sidecar_from: copy Avid's xattrs from this bin; None gives the new bin Avid's Finder type only."""
+    folder = os.path.dirname(dst)
+    fd, tmp = tempfile.mkstemp(prefix=".br-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "wb") as out, open(new, "rb") as src:
+            shutil.copyfileobj(src, out, 1 << 20)
+            out.flush()
+            os.fsync(out.fileno())
+        if os.path.exists(dst):
+            shutil.copymode(dst, tmp)
+        else:
+            os.chmod(tmp, 0o644)
+        copy_sidecar(sidecar_from, tmp) if sidecar_from else copy_type_only(tmp)
+        if not filecmp.cmp(new, tmp, shallow=False):
+            raise OSError(f"the copy of {os.path.basename(dst)} does not match; nothing was replaced")
+        if overwrite:
+            os.replace(tmp, dst)
+        else:
+            try:
+                os.link(tmp, dst)                # fails when dst exists, with no gap between looking and writing
+            except FileExistsError:
+                raise
+            except OSError:                      # a disk without hard links
+                if os.path.lexists(dst):
+                    raise FileExistsError(dst)
+                os.rename(tmp, dst)
+    finally:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+
+
 def refuse_target(project_root, path):
     """Why Binrunner must not write `path` as a bin in this project, or None. From the open-path decompile:
     Avid refuses bins in the Attic or the project Trash, and refuses a second bin with an open bin's UID."""
-    rel = os.path.relpath(os.path.abspath(path), os.path.abspath(project_root))
+    # resolve links first: a link inside the project can lead anywhere
+    path = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))), os.path.basename(path))
+    project_root = os.path.realpath(project_root)
+    if os.path.islink(path):
+        return f"{path} is a link, not a bin file"
+    rel = os.path.relpath(path, project_root)
     parts = rel.split(os.sep)
     if rel.startswith(".."):
         return f"{path} is outside the project folder"
@@ -310,10 +354,15 @@ def refuse_target(project_root, path):
         return "target is inside the project Trash (Avid will not open bins from there)"
     if "Avid Attic" in os.path.abspath(path):
         return "target is inside the Avid Attic (Avid will not open bins from there)"
+    lock = path[:-4] + ".lck"
+    if os.path.exists(lock):
+        return f"the bin is locked ({os.path.basename(lock)}): someone has it open"
     if os.path.exists(path):
         u = bin_uid(path)
         if u:
-            for dp, _ds, fs in os.walk(project_root):
+            for dp, ds, fs in os.walk(project_root):
+                if dp == project_root and "Trash" in ds:
+                    ds.remove("Trash")           # Avid never opens a bin from there, so a twin there is no clash
                 for fn in fs:
                     q = os.path.join(dp, fn)
                     if fn.endswith(".avb") and not fn.startswith("._") and os.path.abspath(q) != os.path.abspath(path) \

@@ -32,7 +32,7 @@ one Mac. It is not a guarantee.
 ## On a version that is not in the table
 1. Run `binrunner-setup --force`, then `status`. Read `compat.notes`.
 2. Use the read-only tools first (`list_bins`, `read_bin`, `bin_lint`, `dailies_report`, `seq_check`).
-3. Before any write: make a sandbox copy of the project (README, "Setting up a write sandbox"), run the tool there,
+3. Before any write: duplicate the project (README, "Work on a duplicate of your project"), run the tool there,
    then run `seq_check` on the bin it wrote and open that bin in Media Composer.
 4. Keep Media Composer's automatic updates off while a show is in progress. Update between shows, then repeat 1-3.
 
@@ -42,7 +42,7 @@ Binrunner has two legs. Only one depends on the API.
 **Needs no API (bin files and media files only):** `list_projects`, `list_bins`, `read_bin`, `where_is`,
 `what_changed`, `media_check`, `bin_lint`, `seq_check`, `pair_check`, `transcript_tracker`, `conform_check`,
 `cue_sheet`, `legal_log`, `act_timing`, `turnover_sound`, `bible_keep`, `music_registry`, `bite_ledger`,
-`sandbox_drift`, `handoff_notes`, `transcribe`, `prep_media`, `speech_index`, `speech_search`, `speakers`,
+`duplicate_drift`, `handoff_notes`, `transcribe`, `prep_media`, `speech_index`, `speech_search`, `speakers`,
 `picture_index`, `picture_search`. `dailies_report` loses only
 Avid's own offline answer. The string-out bins of `paper_cut_in` and `stringout` and the edit step of
 `online_cleanup` are written to the bin file directly.
@@ -57,4 +57,4 @@ Avid is idle. Routes that would replace the API for these tools (AAF hand-off, d
 
 ## Reporting a version
 Open an issue with the `compat` block from `status` and what you ran. A version goes into the table only after the
-write tools were run on it against a sandbox and the results opened in Media Composer.
+write tools were run on it against a duplicate project and the results opened in Media Composer.

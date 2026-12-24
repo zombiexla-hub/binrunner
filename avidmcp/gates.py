@@ -44,7 +44,7 @@ def bins_stamp(project):
 def _seen(tool, key, line, plan):
     """A plan-only call just worked out a slow plan: keep its line for the confirm that follows. Best effort."""
     try:
-        confirm.note(tool, key(), line(plan), plan.get("project") if isinstance(plan, dict) else None)
+        confirm.note(tool, key(), line(plan), plan.get("project") if isinstance(plan, dict) else None, confirm.plan_id(plan))
     except Exception:
         pass
 
@@ -198,11 +198,11 @@ def _project_tidy_line(stage):
     return line
 
 
-def project_tidy(project: str, apply: bool, stage, old_cuts_from, file_into_archive, keep_root, ctx: Context) -> Ask:
+def project_tidy(project: str, apply: bool, stage, old_cuts_from, file_into_archive, keep_root, live_cut, ctx: Context) -> Ask:
     def plan():
         from . import projtidy
         return projtidy.project_tidy(project, False, stage, old_cuts_from=old_cuts_from or (),
-                                     file_into_archive=file_into_archive or (), keep_root=keep_root or ())
+                                     file_into_archive=file_into_archive or (), keep_root=keep_root or (), live_cut=live_cut)
     return confirm.ask(ctx, "project_tidy", apply, project, plan, _project_tidy_line(stage))
 
 
@@ -219,7 +219,7 @@ def _label_sequences_line(p):
 def label_sequences(project: str, show, last_change, finals, initials, apply: bool, ctx: Context) -> Ask:
     def plan():
         from . import projtidy
-        return {"changes": projtidy.label_plan(project, show, last_change, finals or (), initials)}
+        return {"changes": projtidy.label_plan(project, show, last_change, finals or (), initials or "")}
     return confirm.ask(ctx, "label_sequences", apply, project, plan, _label_sequences_line)
 
 

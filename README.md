@@ -1,26 +1,30 @@
 # Binrunner: MCP server for Avid Media Composer
 
 An assistant editor for Avid Media Composer on macOS, run by your AI agent over MCP. Written by a working
-reality-TV editor.
+reality-TV editor at [LionRose](https://lionrose.ai).
 
-**It runs the bins. You run the cut.**
+**It runs the bins. You run the cut.** Product page and 69-second demo: [lionrose.ai/p-binrunner](https://lionrose.ai/p-binrunner.html)
 
 Binrunner gives an AI agent (Claude, or any MCP client) the jobs an assistant editor does around a Media Composer
 project: morning dailies checks, media audits, bin hygiene, pulls, versioning cuts, notes onto locators, exports,
 cue sheets, legal logs, conform checks, turnover packages, online cleanup, bite ledgers. It reads Avid's own bin
 files directly and uses Media Composer's local API when Avid is open.
 
-> **Status: 0.1, early release.** Built and tested on one Mac (Apple silicon, macOS, Media Composer 2026.8) against
-> real reality-TV projects. Other Media Composer versions are untested. Read the safety rules before you let it write.
+> **Before anything else: duplicate your project.** Binrunner edits bins. Let it work on a duplicate of your show, never on
+> the show itself: [how to set that up](#work-on-a-duplicate-of-your-project). Until you name a duplicate it can only read.
+
+> **Status: 0.1, early beta.** Built and tested on one Mac: Apple silicon, projects on local disks, Media Composer
+> 2026.8. Other versions can be read, but Binrunner will not write in them unless you allow it. See [known issues](#known-issues).
 
 Binrunner is an independent project. It is not made, endorsed or supported by Avid Technology. Avid and Media
 Composer are trademarks of Avid Technology, Inc.
 
 ## What makes it different
 - **It writes bins Avid opens.** Pulls, string-outs, group clips and cleaned-up online copies are written as real
-  `.avb` bins, then verified by reading the saved bin back. No keystroke macros, no screen scraping.
+  `.avb` bins, then verified by reading the saved bin back. No screen scraping. The one key press
+  Binrunner sends answers Avid's Group Clips dialog.
 - **Plan first, always.** Every tool that can change anything returns a plan by default (`apply=false`). It acts
-  only when asked, only in a project you named as a sandbox, and only while Avid is idle.
+  only when asked, only in a duplicate project you named, and only while Avid is idle.
 - **AE vocabulary.** Tools are named and scoped like the jobs on an AE's list, not like API calls.
 
 ## Questions
@@ -32,12 +36,14 @@ project files. Avid does not document or support this use; see [COMPATIBILITY.md
 
 **Does my footage leave my machine?** Binrunner does not upload media, bins or transcripts. Transcription and the
 speaker model run locally, and so does the picture model. Two things go online: `music_registry` asks YouTube for the
-public title of a video ID it finds in a music file name, and the local models are
+public title of a video ID it finds in a music file name (switch it off with `youtube_lookup: false`), and the local models are
 downloaded from Hugging Face the first time they are used: `picture_index` (about 600 MB), the `picture_search`
 second check (about 3.5 GB) and `sound_tags`. What your MCP client (the AI you connect) does with tool results is up to that client.
 
-**Will it change my show?** Not unless you set up a sandbox copy and say `apply`. Every write is planned first,
-confirmed by you in the client, and checked by reading the saved bin back.
+**Will it change my show?** Edits need a duplicate project that you name, and `apply`. Exports are the exception: they may run on
+any open project and tidy up after themselves (see [below](#work-on-a-duplicate-of-your-project)). Every write is planned first and
+checked by reading the saved bin back. If your client can ask questions, you confirm each edit there; if it cannot, set
+`confirm_writes: always` to refuse edits.
 
 **Windows?** Not built and not tested.
 
@@ -48,7 +54,7 @@ confirmed by you in the client, and checked by reading the saved bin back.
 - Python 3.11+
 - `ffmpeg` / `ffprobe` on PATH (`brew install ffmpeg`) for audio sync, exports and media prep.
 - Optional: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli` + a ggml model) for `transcribe`.
-- Optional: `pip install 'binrunner[picture]'` (PyTorch + open_clip, about 900 MB) for `picture_index`, `picture_search` and `sound_tags`.
+- Optional: `~/.binrunner/venv/bin/pip install 'binrunner[picture]'` (PyTorch + open_clip, about 900 MB) for `picture_index`, `picture_search` and `sound_tags`.
 
 ## Install
 ```sh
@@ -75,9 +81,14 @@ Then ask: *"Run the dailies report on MyShow."*
 
 | key | default | what it does |
 |---|---|---|
-| `write_projects` | `[]` | Project folder names Binrunner may write bins in. **Empty = read-only.** |
-| `deny` | network mounts | Folders Binrunner never reads or walks. |
-| `network` | network mounts | Linked media here is flagged as a crash risk (exports die when a share drops). |
+| `write_projects` | `[]` | The project folders Binrunner may write bins in: the folder path of a **copy** of your show, never the show itself. **Empty = read-only.** |
+| `deny` | `[]` | Folders Binrunner never reads or walks. Network mounts are always on this list. |
+| `network` | `[]` | Linked media here is flagged as a crash risk (exports die when a share drops). Network mounts are always on this list. |
+| `allow_network` | `[]` | Network mounts Binrunner may read after all. |
+| `allow_untested_version` | `false` | Write in a Media Composer version Binrunner was not tested on. |
+| `confirm_writes` | `auto` | Ask you before each write: `auto` when the client can ask, `always` (refuse when it cannot), `never`. |
+| `initials` | none | Your initials, put at the end of the names `label_sequences` gives. |
+| `youtube_lookup` | `true` | Let `music_registry` ask YouTube for a video's public title. |
 | `project_roots` | `~/Documents/Avid Projects` | Where Avid projects live. |
 | `transcripts` | `~/Movies/Binrunner Transcripts` | `<project>/<Interview>-transcript.timing.jsonl` files. |
 | `speech_index` | `~/.binrunner/speech` | Where `speech_index` keeps footage transcripts and `<show>/index.json`. |
@@ -93,15 +104,20 @@ Then ask: *"Run the dailies report on MyShow."*
 | `protoset` | `~/.binrunner/mcapi/mcapi.protoset` | API schema written by `binrunner-setup`. |
 
 House rules (bin layout, naming, track lanes, cast, legal flags) live in a per-show **bible**:
-`~/.binrunner/bibles/<project>.yaml`. Start from `examples/show.example.yaml` and `examples/_house.example.yaml`.
+`~/.binrunner/bibles/<project>.yaml`. `binrunner-setup` puts two examples to start from in
+`~/.binrunner/examples/`.
 
-### Setting up a write sandbox
+### Work on a duplicate of your project
 1. In Finder, duplicate your Avid project folder and give it a new name, e.g. `MyShow_BR`. The copy shares the
    original's media; nothing is duplicated.
-2. Add `write_projects: [MyShow_BR]` to the config.
+2. Add the copy's folder path to the config: `write_projects: ["~/Documents/Avid Projects/MyShow_BR"]`. Binrunner
+   checks the folder, so a project with the same name in another place is refused. (A bare name such as `MyShow_BR`
+   also works when it is the only project with that name in `project_roots`.)
 3. Open `MyShow_BR` in Media Composer when you want Binrunner to write. Your real project is never a write target.
 
-`output` (exports) may run on any open project: it never writes bins. It uses two Avid export settings you create
+`output` (exports) may run on any open project. It closes the cut's bin, which makes Avid save it, and after an AAF
+export it moves the `.Exported` copy Avid adds out of the cut bin into a bin named `AAF EXPORTS`. `tidy_exports` does
+the same clean-up on its own. Nothing else is changed in any other project. `output` uses two Avid export settings you create
 once in Media Composer: **BR Preview** (fast intermediate; Binrunner burns the sequence timecode into an H.264 for
 review) and **BR Master** (your delivery codec, no burn).
 
@@ -126,20 +142,18 @@ review) and **BR Master** (your delivery codec, no burn).
 | `bible_keep` | Proposes bible edits where the project drifted (never applied). |
 | `music_registry` | What each music file is; the cue sheet's source of truth. |
 | `bite_ledger` | Every interview bite a cut uses, where else it has been used, and its words. |
-| `paper_cut_in` | A paper cut (interview + quote per bite) becomes a string-out in a new bin. In and out are placed from the quoted words in the source audio, each start and ending is confirmed by a re-listen, and every bite gets a cut-in marker. |
-| `stringout` | Topic string-out: every bite where the cast talks about a subject, found in the transcripts and cut clean from the words, as one sequence in a new bin. |
 | `speech_index` | Makes all footage searchable by what is said: every clip with audio, grouped by its original source file, transcribed in the background. Interviews already transcribed are reused. |
-| `speakers` | Tells the cast member from the interviewer in each interview by voice (local model), so pulls, string-outs and searches drop interviewer lines. Needs `pip install sherpa-onnx soundfile` and a speaker embedding model. |
+| `speakers` | Tells the cast member from the interviewer in each interview by voice (local model), so pulls, string-outs and searches drop interviewer lines. Needs `~/.binrunner/venv/bin/pip install sherpa-onnx soundfile` and a speaker embedding model. |
 | `speech_search` | Find any spoken line in the interviews and the indexed footage: clip, bins, time into the clip, the line and the lines around it. A word of up to 3 letters finds itself and its own forms ("mom" is not "moment", "cry" finds "crying" and not "crystal"); `cry*` matches the start of a word. A single word skips set phrases ("oh my god", "mind your business"); quote the phrase to find them. Sung lyrics are left out; words over music that may be talk or a record's vocals are kept, marked `over_music` and listed after clean speech. |
 | `voice_split` | Interview lines that hold both voices (the question running into the answer) are cut at the voice change, so searches and pulls read only the cast member's words. Also finds where the camera and light set-up talk ends. Needs `speakers`. |
-| `sound_tags` | Scores every transcript line as speech, singing or music with a local classifier, so `speech_search` can leave out sung lyrics and mark words over music. Needs `pip install 'binrunner[picture]'`. |
-| `picture_index` | Makes all footage searchable by what is in the picture: every clip with picture, grouped by its original source file, sampled and embedded by a local model in the background. Needs `pip install 'binrunner[picture]'`. |
+| `sound_tags` | Scores every transcript line as speech, singing or music with a local classifier, so `speech_search` can leave out sung lyrics and mark words over music. Needs `~/.binrunner/venv/bin/pip install 'binrunner[picture]'`. |
+| `picture_index` | Makes all footage searchable by what is in the picture: every clip with picture, grouped by its original source file, sampled and embedded by a local model in the background. Needs `~/.binrunner/venv/bin/pip install 'binrunner[picture]'`. |
 | `picture_search` | Find shots by plain words ("a city skyline at night"), with words to avoid, or more like one frame. Returns clip, bins, start and end, and a contact sheet to look at. Says "nothing found" when nothing fits. |
 | `seq_check` | Avid's own sequence rules, checked offline: what Media Composer's Console checker would report, before a broken sequence crashes a bin. |
-| `sandbox_drift` | Does the sandbox still hold the real project's cuts? |
+| `duplicate_drift` | Does the duplicate still hold the real project's cuts? |
 | `bible_show` | Show the project's bible. |
 
-**Plan by default, act with `apply=true`** (sandbox only unless noted):
+**Plan by default, act with `apply=true`** (duplicate project only unless noted):
 
 | tool | job |
 |---|---|
@@ -152,11 +166,13 @@ review) and **BR Master** (your delivery codec, no burn).
 | `online_cleanup` | Clean online copy before master/AAF exports; original untouched, audio null-tested. |
 | `turnover_package` | One folder: sound check, cue sheet, conform report, AAF, reference QuickTime, checksums. |
 | `link_media` | AMA-link local files into a `BR` bin. |
-| `output` | Client preview with timecode burn-in, master, or sound-turnover AAF. Any open project; never writes bins. |
+| `output` | Client preview with timecode burn-in, master, or sound-turnover AAF. Any open project; see the note above on what it does to the cut's bin. |
+| `paper_cut_in` | A paper cut (interview + quote per bite) becomes a string-out in a new bin. In and out are placed from the quoted words in the source audio, each start and ending is confirmed by a re-listen, and every bite gets a cut-in marker. |
+| `stringout` | Topic string-out: every bite where the cast talks about a subject, found in the transcripts and cut clean from the words, as one sequence in a new bin. |
 | `prep_media`, `transcribe` | Media prep and transcription outside Avid; new files only, never overwrites. |
 
 ## Safety rules
-- Writes go only to projects named in `write_projects`, only while Avid is idle, and only into bins Binrunner
+- Apart from that export clean-up, writes go only to projects named in `write_projects`, only while Avid is idle, and only into bins Binrunner
   creates (`BR ...`) or moves Avid itself performs. Every write is verified from the saved bin file.
 - Never: delete media, consolidate/transcode in Avid, relink a real project, touch the Attic, or edit a bin Avid
   has open.
@@ -165,16 +181,33 @@ review) and **BR Master** (your delivery codec, no burn).
 - The editor confirms each project write in the MCP client before it runs (`confirm_writes: auto | always | never`;
   `always` refuses a write when the client cannot ask).
 - Binrunner reads and writes Avid's `.avb` bin format through [pyavb](https://github.com/markreidvfx/pyavb). That
-  format is not publicly documented by Avid; keep backups (Avid's Attic) and test on a sandbox first.
+  format is not publicly documented by Avid; keep backups (Avid's Attic) and test on a duplicate project first.
+
+## Known issues
+- One Mac, one Media Composer version. Intel Macs, Windows, and shared projects with bin locking have not been tried.
+- A bin Avid has open is closed and opened again around each edit, so Avid saves it. Unsaved work in it is
+  saved too, and if that changes what Binrunner was about to do, it stops and you ask again. The bin window can come back in another place on screen.
+- `group_pair` and `group_angles` need Avid's Group Clips dialog set to **Inpoints**, and Avid in front while they run. macOS asks once whether
+  the app that runs Binrunner may control System Events: they need that to press Return in the dialog.
+- While Avid shows any dialog its local API does not answer. Binrunner stops and says so.
+- There is no undo button. Every edit saves the bins first in `~/.binrunner/backups/<tool>/<time>/` and names that folder in
+  its answer; with the bin closed in Avid, copy the file back.
 
 ## Testing without Avid
 ```sh
-pip install pytest && pytest -q
+pip install -e '.[test]' && pytest -q
 ```
 Two promotion harnesses score Binrunner against a finished show without touching it:
 `python -m avidmcp.replay --key <show>.replay.yaml` (rebuilds the show day by day from Avid's Attic and checks the
 morning reports against what really went wrong) and `python -m avidmcp.faults --key <show>.faults.yaml` (plants
 faults in a scratch copy; pass = zero misses, zero false alarms).
+
+## Who makes it, and how to reach us
+Binrunner is a product of LionRose Entertainment Inc., Los Angeles: [lionrose.ai](https://lionrose.ai).
+- Something broke or is missing: open an [issue](https://github.com/zombiexla-hub/binrunner/issues) with your macOS and Media Composer versions.
+  Leave out show names, bins and transcripts.
+- A security problem: see [SECURITY.md](SECURITY.md).
+- Anything else: info@lionrose.ai
 
 ## License
 Apache-2.0. Dependencies keep their own licences (pyavb, pyaaf2, mcp, grpcio, protobuf, numpy, PyYAML).

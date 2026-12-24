@@ -44,7 +44,7 @@ def probe(c, bin_path, timeout=4.0):
 
 
 def project_bins(project_dir):
-    return sorted(p for p in glob.glob(os.path.join(project_dir, "**", "*.avb"), recursive=True)
+    return sorted(p for p in glob.glob(os.path.join(glob.escape(project_dir), "**", "*.avb"), recursive=True)
                   if f"{os.sep}Trash{os.sep}" not in p)
 
 

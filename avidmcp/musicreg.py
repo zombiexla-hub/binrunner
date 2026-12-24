@@ -41,6 +41,9 @@ def save(reg):
 
 
 def _oembed(video_id, timeout=10):
+    from . import config
+    if str(config.setting("youtube_lookup", True)).lower() == "false":
+        return None
     q = urllib.parse.urlencode({"format": "json", "url": f"https://www.youtube.com/watch?v={video_id}"})
     try:
         with urllib.request.urlopen("https://www.youtube.com/oembed?" + q, timeout=timeout) as r:
@@ -93,7 +96,7 @@ def propose(path, online=True):
                      source_title=o["title"], source_channel=o.get("author_name") or "")
             return e
         e["source"] = f"https://www.youtube.com/watch?v={m.group(1)}"
-        e["basis"] = "file name (YouTube lookup failed)"
+        e["basis"] = "file name (no YouTube title)"
     if path and os.path.exists(path):
         t = _tags(path)
         if t.get("title"):

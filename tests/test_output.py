@@ -39,6 +39,13 @@ def test_out_dir_refusals():
     assert O.check_out_dir(d) == os.path.normpath(d)
 
 
+def test_out_dir_on_a_drive_that_is_not_plugged_in():
+    try:
+        O.check_out_dir("/Volumes/NO SUCH DRIVE 261222/EXPORTS/X/261222"); assert False
+    except O.OutputRefused as e:
+        assert "not mounted" in str(e)
+
+
 def test_check_file():
     ok, bad = O.check_file({"duration": 414.16, "video": ["prores"], "audio": ["pcm_s16le"]}, 10354, 25.0)
     assert ok, bad
@@ -95,7 +102,7 @@ def test_drop_frame_tc():
 
 
 def test_verify_aaf_real():
-    """Verify against the sandbox AAF exported 2026-11-09 when it is on this Mac (skip elsewhere)."""
+    """Verify against the duplicate project AAF exported 2026-11-09 when it is on this Mac (skip elsewhere)."""
     import glob
     hits = glob.glob(os.path.expanduser("~/Movies/Binrunner Outputs/*/*/*_TURNOVER_*.aaf"))
     if not hits:

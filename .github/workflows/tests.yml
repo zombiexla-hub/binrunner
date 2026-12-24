@@ -1,0 +1,26 @@
+# Runs the tests on every push to main and every pull request. They need no Avid and no real project.
+name: tests
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        python: ["3.11"]          # the oldest supported version
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: brew install --quiet ffmpeg
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pytest -q

@@ -112,7 +112,7 @@ def load(project_name, resolve=True, _depth=0):
         herrs = validate(house, is_project=False)
         if herrs:
             raise BibleError(f"{hp}: " + "; ".join(herrs))
-        if house.get("extends") and _depth < 4:    # chains: sandbox -> show -> _house
+        if house.get("extends") and _depth < 4:    # chains: duplicate -> show -> _house
             house = load(b["extends"], resolve=True, _depth=_depth + 1)
         b = _merge(house, b)
     return b

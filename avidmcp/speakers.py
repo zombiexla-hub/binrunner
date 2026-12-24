@@ -266,7 +266,7 @@ def plan(project, only=None, redo=False):
     name = os.path.basename(proj.find_project(project).rstrip("/"))
     trs = pullmod.load_transcripts(show)
     try:
-        media = _interview_media(show)              # the show's own project: a sandbox adds bins with look-alike names
+        media = _interview_media(show)              # the show's own project: a duplicate project adds bins with look-alike names
     except (LookupError, OSError):
         media = _interview_media(name)
     jobs, done, skipped = [], [], []

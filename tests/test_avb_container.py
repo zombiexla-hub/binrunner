@@ -1,5 +1,5 @@
 """Container checker + xattr sidecar. Synthetic bins are built from the decompiled AvidCore spec; the
-real-bin checks skip when the sandbox project is not on this machine.
+real-bin checks skip when the duplicate project is not on this machine.
 
 Run: .venv/bin/python tests/test_avb_container.py
 """
@@ -27,7 +27,7 @@ def _i(n, le):
     return struct.pack("<i" if le else ">i", n)
 
 
-def build(version=4, le=True, objects=(("ATTR", b"\x01\x02\x03"), ("ABIN", b"\x00" * 8)), root=None, trailing=b""):
+def build(version=4, le=True, objects=(("ATTR", b"\x01\x02\x03"), ("ABIN", b"\x02\x0e" + b"\x00" * 14)), root=None, trailing=b""):
     # the Domain length field is a uint16 in FILE order: 06 00 for little-endian, 00 06 for big-endian
     h = struct.pack("<H" if le else ">H", 6) + b"Domain" + _c4("OBJD", le) + _s("AObjDoc", le)
     h += bytes([version]) + _s("2026/11/17 01:00:00", le)
@@ -76,12 +76,12 @@ def test_bad_root_trailing_and_truncation():
 
 def test_shape_compare():
     a = _tmp(build())
-    b = _tmp(build(objects=(("ATTR", b"\x01\x02\x03\x04\x05"), ("ABIN", b"\x00" * 8))))     # bodies may change
+    b = _tmp(build(objects=(("ATTR", b"\x01\x02\x03\x04\x05"), ("ABIN", b"\x02\x0e" + b"\x00" * 14))))     # bodies may change
     assert C.compare_shape(a, b)["ok"]
-    c = _tmp(build(objects=(("ABIN", b"\x00" * 8), ("ATTR", b"\x01")), root=1))          # order may change too
+    c = _tmp(build(objects=(("ABIN", b"\x02\x0e" + b"\x00" * 14), ("ATTR", b"\x01")), root=1))          # order may change too
     d = C.compare_shape(a, c)
     assert d["ok"] and d["reordered"] == 2, d
-    e = _tmp(build(objects=(("ABIN", b"\x00" * 8),)))                                       # dropping one may not
+    e = _tmp(build(objects=(("ABIN", b"\x02\x0e" + b"\x00" * 14),)))                                       # dropping one may not
     d = C.compare_shape(a, e)
     assert not d["ok"] and any("classes changed" in x for x in d["differences"]), d
     assert C.compare_shape(a, e, allow_object_changes=True)["ok"]                         # unless it is an edit

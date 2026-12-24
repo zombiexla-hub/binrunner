@@ -50,7 +50,7 @@ def test_bible_merge():
 
 def test_examples_validate():
     import yaml
-    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples")
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "avidmcp", "examples")
     assert bible.validate(yaml.safe_load(open(os.path.join(root, "_house.example.yaml"))), is_project=False) == []
     assert bible.validate(yaml.safe_load(open(os.path.join(root, "show.example.yaml")))) == []
 

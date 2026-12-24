@@ -539,10 +539,9 @@ def shape_tracks(f, m, ensure=(), drop_unnamed_empty=False):
 
 
 # ---------------------------------------------------------------- the tool: online_cleanup(stage=...)
-import datetime as _dt, glob as _glob, hashlib as _hl, os as _os, shutil as _sh, subprocess as _sp, time as _time
+import datetime as _dt, glob as _glob, hashlib as _hl, os as _os, shutil as _sh, subprocess as _sp, tempfile as _tempfile, time as _time
 
 RED = "#c83939"
-BACKUPS = _os.path.expanduser("~/.binrunner/backups/online")
 SCRATCH = _os.path.expanduser("~/.binrunner/scratch/online")
 
 
@@ -554,10 +553,15 @@ def _sha(p):
     return _hl.sha256(open(p, "rb").read()).hexdigest()
 
 
+def _online_bins(root):
+    hits = _glob.glob(_os.path.join(_glob.escape(root), "**", "BR ONLINE *.avb"), recursive=True)
+    return [b for b in hits if _os.path.relpath(b, root).split(_os.sep)[0] != "Trash"]
+
+
 def _find_online(root, sequence_name):
     """(bin path, mob id) of a sequence by exact name in the BR ONLINE bins (bin files)."""
     hits = []
-    for b in _glob.glob(_os.path.join(root, "**", "BR ONLINE *.avb"), recursive=True):
+    for b in _online_bins(root):
         with avb.open(b) as f:
             for i in f.content.items:
                 mob = i.mob
@@ -566,11 +570,20 @@ def _find_online(root, sequence_name):
     return hits
 
 
+def _others(path, mob_id):
+    """Every other item of a bin file, with what it refers to."""
+    from . import binread
+    s = binread.read_bin(path, with_media=False, with_refs=True)
+    if s.error:
+        raise RuntimeError(f"cannot read {_os.path.basename(path)}: {s.error}")
+    return {norm_id(i.mob_id): (i.name, i.kind, sorted(i.refs)) for i in s.items if norm_id(i.mob_id) != norm_id(mob_id)}
+
+
 def latest_online(root, seq_name):
     """Newest '<seq_name>_ONLINE_<YYMMDD>' sequence in the BR ONLINE bins, or None."""
     import re as _re
     best = None
-    for b in _glob.glob(_os.path.join(root, "**", "BR ONLINE *.avb"), recursive=True):
+    for b in _online_bins(root):
         with avb.open(b) as f:
             for i in f.content.items:
                 n = getattr(i.mob, "name", "") or ""
@@ -586,7 +599,7 @@ def _online_name(seq_name, day):
 
 def online_cleanup(project, sequence=None, stage="plan", apply=False, day=None, online=None, reference=None):
     """Stages (the editor 11-12; built 11-16):
-      duplicate  Avid OPEN on the sandbox: Avid-native copy of the cut (default = live cut in CURRENT CUT) ->
+      duplicate  Avid OPEN on the duplicate project: Avid-native copy of the cut (default = live cut in CURRENT CUT) ->
                  bin 'BR ONLINE <day>', named <seq>_ONLINE_<day>, red. Original untouched.
       edit       Avid CLOSED: pyavb edit of that copy: lane moves (turnover_sound's wrong-lane clips -> next free
                  track in the lane, a new track only when all are busy) + discards (muted clips/tracks, hidden video,
@@ -597,7 +610,7 @@ def online_cleanup(project, sequence=None, stage="plan", apply=False, day=None, 
                  the original cut) — identical unless audible material was removed (then the seconds are listed).
       plan       read-only: what edit would do, run on a scratch copy of the bin."""
     from . import project as proj, writer
-    from .guard import write_projects, check_write, WriteRefused
+    from .guard import may_write, why_not, check_write, WriteRefused
     from .output import find_sequence, output
     from .turnover import sound_analysis, check_tracks
     from .nulltest import null_test
@@ -606,37 +619,38 @@ def online_cleanup(project, sequence=None, stage="plan", apply=False, day=None, 
     root = proj.find_project(project)
     name = _os.path.basename(root)
     day = day or _dt.date.today().strftime("%y%m%d")
-    if name not in write_projects() and stage != "plan":
-        return {"ok": False, "refused": f"{name!r} is not a write sandbox {write_projects()}"}
+    if not may_write(root) and stage != "plan":
+        return {"ok": False, "refused": why_not(root)}
 
     if stage == "duplicate":
-        c = MCAPI(timeout=60.0)
-        try:
-            check_write(c)
-        except WriteRefused as e:
-            return {"ok": False, "refused": str(e)}
+        from .livebins import LiveBinError, Session, own_bin
         src, item, _ = find_sequence(project, sequence)
         new_name = _online_name(item.name, day)
         if _find_online(root, new_name):
             return {"ok": False, "refused": f"{new_name} already exists; use stage=edit with online={new_name!r}"}
-        dest_name = f"BR ONLINE {day}"
-        with writer.job("online_cleanup.duplicate", name) as j:
-            c.call("OpenBin", {"bin_path": src, "read_only": False}); _time.sleep(2)
-            hits = _glob.glob(_os.path.join(root, "**", dest_name + ".avb"), recursive=True)
-            if not hits:
-                c.call("CreateBin", {"folder_path": "", "bin_name": dest_name, "option": "FloatBin"}); _time.sleep(2)
-                hits = _glob.glob(_os.path.join(root, "**", dest_name + ".avb"), recursive=True)
-            dest = hits[0]
-            c.call("OpenBin", {"bin_path": dest, "read_only": False}); _time.sleep(2)
-            j.step("duplicate")
-            ids = (c.call("DuplicateBinItems", {"bin_path": src, "mob_id": [api_id(item.mob_id)]}).get("body") or {}).get("mob_id") or []
-            if len(ids) != 1:
-                return {"ok": False, "error": f"DuplicateBinItems returned {ids!r}"}
-            _time.sleep(1)
-            c.call("MoveBinItems", {"source_bin_path": src, "destination_bin_path": dest, "mob_id": ids}); _time.sleep(1)
-            c.call("SetMobInfo", {"mob_id": ids[0], "column": {"column_name": "Name", "column_value": new_name}})
-            c.call("SetMobInfo", {"mob_id": ids[0], "column": {"column_name": "Color", "column_value": RED}})
-            _time.sleep(1); c.call("CloseBin", {"bin_path": dest}); _time.sleep(3)
+        made = None
+        try:
+            with writer.job("online_cleanup.duplicate", name) as j:
+                c = MCAPI(timeout=60.0)
+                check_write(c, root)
+                dest, _ = own_bin(c, root, f"BR ONLINE {day}")
+                with Session(c, root, "online_cleanup", [src, dest]) as s:
+                    s.open(src)
+                    s.open(dest)
+                    j.step("duplicate")
+                    r = s.change("DuplicateBinItems", {"bin_path": src, "mob_id": [api_id(item.mob_id)]}, new_name)
+                    ids = (r.get("body") or {}).get("mob_id") or []
+                    if len(ids) != 1 or norm_id(ids[0]) == norm_id(item.mob_id):
+                        raise LiveBinError(f"DuplicateBinItems returned {ids!r}")
+                    made = ids[0]
+                    s.record("copy made", made)
+                    s.change("MoveBinItems", {"source_bin_path": src, "destination_bin_path": dest, "mob_id": ids}, made)
+                    s.change("SetMobInfo", {"mob_id": made, "column": {"column_name": "Name", "column_value": new_name}}, made)
+                    s.change("SetMobInfo", {"mob_id": made, "column": {"column_name": "Color", "column_value": RED}}, made)
+                    s.save(dest)
+                    s.save(src)
+        except (WriteRefused, LiveBinError, writer.WriterBusy) as e:
+            return {"ok": False, "refused": str(e), **({"copy_left_in_project": made} if made else {})}
         found = _find_online(root, new_name)
         ok = len(found) == 1 and _os.path.samefile(found[0][0], dest)
         return {"ok": ok, "stage": "duplicate", "source": item.name, "online": new_name, "bin": _os.path.relpath(dest, root),
@@ -656,8 +670,10 @@ def online_cleanup(project, sequence=None, stage="plan", apply=False, day=None, 
         if stage == "edit" and apply and _avid_running():
             return {"ok": False, "refused": "Avid is running: quit it (it saves the bins), then run edit again"}
         _os.makedirs(SCRATCH, exist_ok=True)
-        stamp = _dt.datetime.now().strftime("%y%m%d-%H%M%S")
-        snap = _os.path.join(SCRATCH, f"{stamp}_in.avb"); out = _os.path.join(SCRATCH, f"{stamp}_out.avb")
+        from . import confirm
+        from .livebins import back_up, backup_dir
+        work = _tempfile.mkdtemp(prefix=_dt.datetime.now().strftime("%y%m%d-%H%M%S-"), dir=SCRATCH)   # one per run
+        snap = _os.path.join(work, "in.avb"); out = _os.path.join(work, "out.avb")
         _sh.copy2(bin_path, snap); before = _sha(snap)
         an = sound_analysis(name, snap, mob_id)
         b = __import__("avidmcp.bible", fromlist=["load"]).load(name) or {}
@@ -688,11 +704,12 @@ def online_cleanup(project, sequence=None, stage="plan", apply=False, day=None, 
             clean_ok = not any(left_over.values())
             cont = avb_container.compare_shape(snap, out, allow_object_changes=True)   # still Avid-shaped (11-17 decompile)
             rules = seqcheck.check_file(out)             # Avid's own sequence rules + one holder per object
-            ok = length_ok and integ["ok"] and lanes_ok and clean_ok and cont["ok"] and rules["ok"]
+            others = _others(snap, mob_id) == _others(out, mob_id)       # the rest of the bin came through
+            ok = length_ok and integ["ok"] and lanes_ok and clean_ok and cont["ok"] and rules["ok"] and others
             res = {"stage": stage, "online": online, "bin": _os.path.relpath(bin_path, root), "lane_moves": moves,
                    "discards": {k: v for k, v in disc.items() if k not in ("length_ok", "integrity", "ok")},
                    "track_shape": shape,
-                   "gates": {"lengths": length_ok, "integrity": integ["ok"], "container": cont["ok"],
+                   "gates": {"lengths": length_ok, "rest_of_bin": others, "integrity": integ["ok"], "container": cont["ok"],
                              "container_differences": cont["differences"],
                              "avid_rules": rules["by_rule"] or "pass", "avid_rule_findings": rules["findings"][:10],
                              "wrong_lane_left": [(x["track"], x["at"]) for x in left],
@@ -703,29 +720,33 @@ def online_cleanup(project, sequence=None, stage="plan", apply=False, day=None, 
             if not ok:
                 return {**res, "applied": False}
             if _avid_running():
-                return {**res, "applied": False, "refused": "Avid started during the edit"}
+                return {**res, "ok": False, "applied": False, "refused": "Avid started during the edit"}
             if _sha(bin_path) != before:
-                return {**res, "applied": False, "refused": "the bin changed during the edit; run again"}
+                return {**res, "ok": False, "applied": False, "refused": "the bin changed during the edit; run again"}
             why = avb_container.refuse_target(root, bin_path)     # Trash / Attic / bin-UID twin (11-17 RE)
             if why:
-                return {**res, "applied": False, "refused": why}
-            bdir = _os.path.join(BACKUPS, f"{stamp}_{name}"); _os.makedirs(bdir, exist_ok=True)
-            bak = _os.path.join(bdir, _os.path.basename(bin_path))
-            _sh.copy2(bin_path, bak)
+                return {**res, "ok": False, "applied": False, "refused": why}
+            changed = confirm.changed_since_yes("online_cleanup", project, res)
+            if changed:
+                return {**res, "ok": False, "applied": False, "refused": changed}
+            bdir = backup_dir("online_cleanup")
+            back_up(bdir, root, [bin_path])
+            bak = _os.path.join(bdir, _os.path.relpath(bin_path, root))
             # Avid keeps the bin's view state (BINSTATE_RSRC) and its ATob/ATve type in xattrs; pyavb writes
-            # neither and copy2 on macOS carries none. Put the original's onto the backup and the new file.
-            avb_container.copy_sidecar(bin_path, bak)
+            # neither: put_file carries the original's over and swaps the finished file in, in one step.
             avb_container.copy_sidecar(bin_path, out)
-            _sh.copy2(out, bin_path)
-            avb_container.copy_sidecar(out, bin_path)
-            return {**res, "applied": _sha(bin_path) == _sha(out), "backup": bdir,
+            if _avid_running() or _sha(bin_path) != before:
+                return {**res, "ok": False, "applied": False, "refused": "Avid was started, or the bin changed, just now; nothing was written"}
+            avb_container.put_file(out, bin_path, sidecar_from=bin_path, overwrite=True)
+            done = _sha(bin_path) == _sha(out)
+            return {**res, "ok": done, "applied": done, "backup": bdir,
                     "sidecar": avb_container.sidecar(bin_path),
-                    "undo": f"with Avid closed copy {bdir}/{_os.path.basename(bin_path)} back over the bin",
-                    "next": "open Avid on the sandbox, then stage='verify'"}
+                    "undo": f"with Avid closed copy {bak} back over the bin",
+                    "next": "open Avid on the duplicate project, then stage='verify'"}
 
     c = MCAPI(timeout=60.0)
     try:
-        check_write(c)
+        check_write(c, root)
     except WriteRefused as e:
         return {"ok": False, "refused": str(e)}
     if stage == "verify":
@@ -737,7 +758,10 @@ def online_cleanup(project, sequence=None, stage="plan", apply=False, day=None, 
                 res = [(t["label"].get("type", "TRACKTYPE_PICTURE").replace("TRACKTYPE_", "")[:1] + str(t["label"]["number"]),
                         t.get("custom_name", "").strip(), t.get("num_segments")) for t in tl]
             c.call("CloseBin", {"bin_path": bin_path}); _time.sleep(4)
-            alive = c.call("GetAppInfo")["header"]["status"] == "Completed"
+            try:
+                alive = c.call("GetAppInfo")["header"]["status"] == "Completed"
+            except Exception:
+                alive = False
             if not alive:
                 return {"ok": False, "stage": "verify", "error": f"Avid stopped answering after CloseBin #{i + 1}"}
         return {"ok": True, "stage": "verify", "online": online, "tracks": [r for r in res if r[0].startswith("S")]}
