@@ -132,9 +132,9 @@ def plan(project, plan_file=None, tsv=None, source=None, max_lead=qc.MAX_LEAD, f
     sfx = _config(pname)["generation_suffixes"]
     rates = {_rate(i.get("edit_rate")) for i in snap["items"] if i["kind"] == "clip" and base_name(i["name"], sfx) in interviews} - {None}
     if fps is None:
-        if len(rates) != 1:
+        if not rates or not papercut.same_rate(min(rates), max(rates)):
             raise ValueError(f"interview masters do not share one frame rate ({sorted(rates)}): pass fps")
-        fps = rates.pop()
+        fps = max(rates)
         if given is None:
             rows = qc.load_plan(plan_file, fps, paths.check_read(os.path.expanduser(tsv)) if tsv else None)
     mm = media_map(snap, interviews, sfx)

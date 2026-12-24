@@ -19,6 +19,13 @@ from . import avb_container, avb_integrity, cutwalk, seqcheck
 from .mobid import norm_id
 
 _KEEP = []
+RATE_TOL = 0.005      # Avid stores 23.976 as 23.976 or 23.9765 depending on how the clip was made; 24 is 0.024 away
+
+
+def same_rate(a, b):
+    return abs(float(a) - float(b)) <= RATE_TOL
+
+
 WANT = (("timecode", 1), ("picture", 1), ("sound", 1), ("sound", 2), ("DescriptiveMetadata", 1))
 
 
@@ -96,8 +103,10 @@ def resolve(items, plan, prefer_suffix=".new.01", rate=None):
         if len(used) < len(USED) or any(c is None for c in used.values()):
             problems.append({"row": n, "interview": nm, "problem": "master lacks V1, A1 or A2"})
             continue
-        off = {float(c.edit_rate) for c in used.values()} - ({float(rate)} if rate is not None else set())
-        if off and (rate is not None or len(off) > 1):
+        off = {float(c.edit_rate) for c in used.values()}
+        if rate is not None:
+            off = {r for r in off if not same_rate(r, rate)}
+        if off and (rate is not None or not same_rate(min(off), max(off))):
             problems.append({"row": n, "interview": nm, "problem": f"master runs at {sorted(off)}, the sequence at "
                              f"{float(rate) if rate is not None else 'one rate'}"})
             continue
@@ -197,6 +206,9 @@ def build(source_bin, plan, out_path, name, template="INTERVIEWS_STRINGOUT", tem
         for t in seq.tracks:
             c = t.component; _keep(t); _keep(c)
             key = (t.media_kind, t.index)
+            if type(c).__name__ != "Sequence" and key in (("picture", 1), ("sound", 1), ("sound", 2)):
+                c = g.create.Sequence(edit_rate=rate, media_kind=c.media_kind)      # an empty Avid track holds one bare filler
+                t.component = _keep(c)
             if type(c).__name__ != "Sequence":
                 c.length = total
             elif key in (("picture", 1), ("sound", 1), ("sound", 2)):
