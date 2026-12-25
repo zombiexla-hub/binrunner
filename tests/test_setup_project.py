@@ -44,7 +44,7 @@ def test_plan_and_prep(tmp_path, monkeypatch, avid):
     assert not b["ok"] and "no media yet" in b["refused"] and "CreateBin" not in avid.calls
     S.work(p["run"])
     st = S.project_setup(avid.root, "status")
-    assert st["ready"] == 2 and not st["failed"], st
+    assert st["ready"] == 2 and not st["failed"], st["failed"]
     r = json.load(open(os.path.join(p["run"], "run.json")))
     for s in r["shots"]:
         assert S.measured(s["out"], s, "23.976")[1] is None
@@ -173,3 +173,21 @@ def test_avid_is_given_its_own_spelling_of_the_ids(monkeypatch):
     monkeypatch.setattr(S, "_front", lambda: None)
     S.assemble(Job(), "/b.avb", "DAY", [(urn("b"), 24), (urn("c"), 24)], 24)
     assert state["pos"] == 48 and not [b for _, b in asked if "urn:" in b]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("size", ["1920x1080", "360x480"])
+def test_a_mac_without_apples_encoder_still_makes_the_media(tmp_path, monkeypatch, size):
+    w, h = map(int, size.split("x"))
+    r = {"name": "A", "path": cam(tmp_path / "a.mov", "2024-06-27T19:00:00Z", size=size), "out": str(tmp_path / "o" / "A.mov"), "w": w, "h": h, "frame": list(S.frame(w, h)),
+         "channels": 1, "slow": False, "hdr": False, "rot": 0, "fps": 30, "when": "2024-06-27T19:00:00+00:00", "tc": "12:00:00:00", "out_secs": 1.0}
+    real, tried = S.command, []
+
+    def command(*a, apple=True):
+        tried.append(apple)
+        c = real(*a, apple=apple)
+        return [x.replace("prores_videotoolbox", "no_such_encoder") for x in c]
+    monkeypatch.setattr(S, "command", command)
+    n, why = S.convert(r, "23.976")
+    assert not why and 24 <= n <= 26 and os.path.exists(r["out"]), (n, why)            # the made-up sound runs a little long
+    assert tried == ([True, False] if S.sys.platform == "darwin" else [True])

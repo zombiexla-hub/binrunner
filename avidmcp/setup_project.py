@@ -150,7 +150,9 @@ def plan(project, sources, prefix=None, rate="23.976", out_dir=None, bins=None):
 
 # ───────── the media ─────────
 
-def command(r, dst, rate):
+def command(r, dst, rate, apple=True):
+    """apple: Apple's own ProRes encoder; otherwise ffmpeg's."""
+    apple = apple and sys.platform == "darwin"
     fps = RATES[str(rate)].replace("//", "/")
     w, h = r["frame"]
     fit = [] if (r["w"], r["h"]) == (w, h) else [f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos", f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black", "setsar=1"]
@@ -161,7 +163,7 @@ def command(r, dst, rate):
         turn = {90: "cclock", 270: "clock", 180: "reversal"}.get(r["rot"] % 360)
         vf = [f"transpose_vt=dir={turn}"] if turn else []
         vf.append("scale_vt=color_matrix=bt709:color_primaries=bt709:color_transfer=bt709")
-        if fit:
+        if fit or not apple:
             vf += ["hwdownload", "format=p010le"] + fit + ["format=yuv422p10le"]
         else:
             tags = []
@@ -171,7 +173,7 @@ def command(r, dst, rate):
     pan = "pan=stereo|c0=c0|c1=c0" if sound and r["channels"] == 1 else "pan=stereo|c0=c0|c1=c1"
     graph = f"[0:v:0]{','.join(vf)}[v];[{0 if sound else 1}:a:0]aresample=48000:async=1:first_pts=0,{pan},channelsplit=channel_layout=stereo[L][R]"
     utc = dt.datetime.fromisoformat(r["when"]).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    coder = ["-c:v", "prores_videotoolbox", "-profile:v", "lt"] if sys.platform == "darwin" else ["-c:v", "prores_ks", "-profile:v", "lt"]
+    coder = ["-c:v", "prores_videotoolbox", "-profile:v", "lt"] if apple else ["-c:v", "prores_ks", "-profile:v", "lt", "-vendor", "apl0"]
     return ["ffmpeg", "-hide_banner", "-v", "error", "-nostdin", "-y", *a, "-filter_complex", graph, "-map", "[v]", "-map", "[L]", "-map", "[R]", *([] if sound else ["-shortest"]),
             "-r", fps, "-fps_mode", "cfr", *coder, *tags, "-c:a", "pcm_s24le", "-ar", "48000", "-map_metadata", "-1", "-metadata", f"creation_time={utc}",
             "-timecode", r["tc"], "-movflags", "+write_colr", "-f", "mov", dst]
@@ -197,6 +199,9 @@ def convert(r, rate):
     os.makedirs(os.path.dirname(r["out"]), exist_ok=True)
     try:
         p = subprocess.run(command(r, part, rate), capture_output=True, text=True)
+        if p.returncode and sys.platform == "darwin":              # Apple's encoder is missing on some Macs (virtual ones): use ffmpeg's
+            q = subprocess.run(command(r, part, rate, apple=False), capture_output=True, text=True)
+            p = p if q.returncode else q
         n, why = measured(part, r, rate) if p.returncode == 0 else (0, "ffmpeg: " + p.stderr[-300:])
         if not why:
             os.replace(part, r["out"])
