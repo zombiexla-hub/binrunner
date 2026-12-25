@@ -5,6 +5,7 @@ description = "Binrunner: MCP server for Avid Media Composer. Assistant editor, 
 keywords = ["avid", "media-composer", "mcp", "mcp-server", "model-context-protocol", "video-editing", "post-production", "assistant-editor"]
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "LionRose Entertainment Inc.", email = "info@lionrose.ai" }]
 requires-python = ">=3.11"
 dependencies = [
@@ -32,7 +33,7 @@ binrunner-mcp = "avidmcp.server:main"
 binrunner-setup = "avidmcp.setup_mac:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]

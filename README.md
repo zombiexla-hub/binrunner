@@ -231,4 +231,8 @@ Binrunner is a product of LionRose Entertainment Inc., Los Angeles: [lionrose.ai
 - Anything else: info@lionrose.ai
 
 ## License
-Apache-2.0. Dependencies keep their own licences (pyavb, pyaaf2, mcp, grpcio, protobuf, numpy, PyYAML).
+Copyright 2026 LionRose Entertainment Inc. The code is under Apache-2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+The Binrunner name is not part of that license: see [TRADEMARKS.md](TRADEMARKS.md). To contribute, read
+[CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+Dependencies keep their own licences (pyavb, pyaaf2, mcp, grpcio, protobuf, numpy, PyYAML).
