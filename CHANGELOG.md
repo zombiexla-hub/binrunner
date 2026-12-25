@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
-First public release. 47 MCP tools across four AE roles:
+First public release. 56 MCP tools across four AE roles:
 - **Night AE (read-only):** status, bins, where_is, what_changed, media_check, bin_lint, open_bins, pair_check,
   dailies_report, transcript_tracker, handoff_notes, transcribe.
 - **Day AE:** pull, output (preview with timecode burn-in / master / turnover AAF), version_cut, notes_in,
@@ -10,6 +10,15 @@ First public release. 47 MCP tools across four AE roles:
   project_tidy, label_sequences, tidy_exports, online_cleanup, group_angles, music_registry, duplicate_drift.
 - **Associate editor:** bite_ledger, paper_cut_in, stringout, speech_index, speech_search, speakers, voice_split,
   sound_tags, picture_index, picture_search.
+- `music_edit`: a song cut to length on the beat, as a sequence with audio dissolves in a new bin.
+- `music_cut`: footage cut to a song, picture cuts on the beat, punch-ins, vertical fill.
+- `music_selects`: a playlist of whole songs, or the best stretch of each, by name, tempo or energy, as one sequence.
+- `music_bed`: a song chosen for each of a set of cuts and laid under it.
+- `rough_cut`: shaky stretches, and stretches without the named subject, taken out of a string-out in sync.
+- `rough_mix`: clip gain per track in dB or to a measured loudness, as mixed copies.
+- `project_setup`: folders of camera files become a project that is ready to cut.
+- `graphics`: title cards and watermarks, drawn with alpha and laid over the cuts.
+- `batch_export`: a list of cuts exported in the background, with an upload file per platform.
 - `seq_check`: Avid's sequence rules checked offline; a gate on both offline writers.
 - Write confirm: the editor confirms each project write in the client (`confirm_writes`).
 - `status` reports `compat`: installed Media Composer vs tested versions, where the API schema came from, and API

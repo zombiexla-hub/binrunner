@@ -8,11 +8,11 @@ import pytest
 from mcp import Client
 from mcp.types import ElicitResult
 
-from avidmcp import (config, confirm, gates, groups, guard, mcapi, multigroup, notesin, online, output, papercutin,
-                     projtidy, pull, server, versioncut)
+from avidmcp import (config, confirm, gates, graphics, groups, guard, mcapi, multigroup, musicbed, musiccut, musicedit, musicselects, notesin, online, output, papercutin,
+                     projtidy, pull, roughcut, roughmix, server, versioncut)
 
 REAL_STAMP = gates.bins_stamp                              # the fixture below swaps it for a constant
-UNGATED = {"prep_media", "output", "turnover_package"}     # new media files / exports: never a bin write of ours
+UNGATED = {"prep_media", "output", "turnover_package", "batch_export"}     # new media files / exports: never a bin write of ours
 
 
 class Rec:
@@ -131,6 +131,76 @@ def f_stringout(mp, r):
     mp.setattr(papercutin, "stringout", lambda p, q, who=None, stage="plan", apply=False, *a, **k: fake(stage, apply))
 
 
+def f_music_cut(mp, r):
+    f_music_edit(mp, r, musiccut, "music_cut", {"song": "Theme.wav", "clip": "SELECTS", "shots": 12, "length": 65.0,
+                                                "bin": "_BINRUNNER/BR CUTDOWN 260101.avb", "sequence": "SELECTS_65s_260101_BR"})
+
+
+def f_music_edit(mp, r, module=musicedit, tool="music_edit", extra=None):
+    def fake(p, *a, stage="plan", apply=False, **k):
+        stage, apply = (a[3], a[4]) if len(a) > 4 else (stage, apply)
+        if stage != "build":
+            return {"ok": True, "stage": "plan"}
+        return r.write({"ok": True, "stage": stage, "applied": True}) if apply else r.plan(
+            {"ok": True, "stage": stage, "applied": False, "bin": "_BINRUNNER/BR MUSIC 260101.avb", "clip": "Theme.wav",
+             "sequence": "THEME_30s_260101_BR", "length": 30.2, "edits": 1, "quality": "clean", **(extra or {})})
+    mp.setattr(module, tool, fake)
+
+
+def f_rough_cut(mp, r):
+    f_music_edit(mp, r, roughcut, "rough_cut", {"clip": "DAY 1", "source_length": 65.9, "length": 61.0, "pieces": 3})
+
+
+def f_rough_mix(mp, r):
+    def fake(p, levels=None, sequence=None, bin=None, stage="plan", apply=False, run=None):
+        if stage != "build":
+            return {"ok": True, "stage": "plan"}
+        return r.write({"ok": True, "stage": stage, "applied": True}) if apply else r.plan(
+            {"ok": True, "stage": stage, "applied": False, "bin": "_BINRUNNER/BR MIX 260101.avb", "sequences": 1, "names": ["CUT"], "clips": 24})
+    mp.setattr(roughmix, "rough_mix", fake)
+
+
+def f_music_bed(mp, r):
+    def fake(p, *a, stage="plan", apply=False, **k):
+        stage, apply = (a[6], a[7]) if len(a) > 7 else (stage, apply)
+        if stage != "build":
+            return {"ok": True, "stage": "plan"}
+        return r.write({"ok": True, "stage": stage, "applied": True}) if apply else r.plan(
+            {"ok": True, "stage": stage, "applied": False, "bin": "_BINRUNNER/BR MUSIC BED 260101.avb", "cuts": 1, "names": ["CUT"], "level_db": -15.0})
+    mp.setattr(musicbed, "music_bed", fake)
+
+
+def f_music_selects(mp, r):
+    def fake(p, *a, stage="plan", apply=False, **k):
+        stage, apply = (a[11], a[12]) if len(a) > 12 else (stage, apply)
+        if stage != "build":
+            return {"ok": True, "stage": "plan"}
+        return r.write({"ok": True, "stage": stage, "applied": True}) if apply else r.plan(
+            {"ok": True, "stage": stage, "applied": False, "bin": "_BINRUNNER/BR MUSIC SELECTS 260101.avb", "sequence": "MUSIC-SELECTS_260101_BR",
+             "kind": "selects", "songs": 5, "length": "0:01:44"})
+    mp.setattr(musicselects, "music_selects", fake)
+
+
+def f_graphics(mp, r):
+    def fake(p, stage="plan", apply=False, *a, **k):
+        if stage != "build":
+            return {"ok": True, "stage": "plan"}
+        return r.write({"ok": True, "stage": stage, "applied": True}) if apply else r.plan(
+            {"ok": True, "stage": stage, "applied": False, "bin": "_BINRUNNER/BR GFX 260101.avb", "cuts": 1, "names": ["CUT"], "graphic": "LOGO"})
+    mp.setattr(graphics, "graphics", fake)
+
+
+def f_project_setup(mp, r):
+    from avidmcp import setup_project
+
+    def fake(p, stage="plan", apply=False, *a, **k):
+        if stage != "build":
+            return {"ok": True, "stage": stage}
+        return r.write({"ok": True, "stage": stage, "applied": True}) if apply else r.plan(
+            {"ok": True, "stage": stage, "applied": False, "project": "Show_BR", "new_bins": ["A", "B"], "shots": 3, "days": 1, "prefix": "FF"})
+    mp.setattr(setup_project, "project_setup", fake)
+
+
 P = {"project": "Show"}
 CASES = {   # id: (tool, fake, write args, plan-only args, words)
     "version_cut": ("version_cut", f_version_cut, {**P, "apply": True}, P, "move 1 superseded sequence"),
@@ -160,6 +230,22 @@ CASES = {   # id: (tool, fake, write args, plan-only args, words)
                         {**P, "query": "test", "stage": "build"}, "102 bites"),
     "stringout markers": ("stringout", f_stringout, {**P, "query": "test", "stage": "markers", "apply": True},
                           {**P, "query": "test", "stage": "markers"}, "add 120 cut-in markers"),
+    "music_edit build": ("music_edit", f_music_edit, {**P, "stage": "build", "apply": True}, {**P, "stage": "build"},
+                         "Theme.wav cut to 30.2 s, 1 edit (clean)"),
+    "project_setup build": ("project_setup", f_project_setup, {**P, "stage": "build", "apply": True}, {**P, "stage": "build"},
+                            "link 3 clips and assemble 1 day string-out"),
+    "graphics build": ("graphics", f_graphics, {**P, "stage": "build", "apply": True}, {**P, "stage": "build"},
+                       "copies of 1 cut (CUT) with LOGO over the picture"),
+    "music_bed build": ("music_bed", f_music_bed, {**P, "stage": "build", "apply": True}, {**P, "stage": "build"},
+                        "copies of 1 cut (CUT) with music at -15.0 dB"),
+    "music_selects build": ("music_selects", f_music_selects, {**P, "stage": "build", "apply": True}, {**P, "stage": "build"},
+                            "a selects sequence of 5 songs, 0:01:44"),
+    "music_cut build": ("music_cut", f_music_cut, {**P, "stage": "build", "apply": True}, {**P, "stage": "build"},
+                        "SELECTS cut to Theme.wav, 12 shots, 65.0 s"),
+    "rough_cut build": ("rough_cut", f_rough_cut, {**P, "stage": "build", "apply": True}, {**P, "stage": "build"},
+                        "DAY 1 cleaned from 65.9 s to 61.0 s, 3 pieces"),
+    "rough_mix build": ("rough_mix", f_rough_mix, {**P, "stage": "build", "apply": True}, {**P, "stage": "build"},
+                        "mixed copies of 1 sequence (CUT): clip gain on 24 clips"),
 }
 
 
@@ -229,10 +315,12 @@ def test_client_that_cannot_ask(monkeypatch, case):
     ("online_cleanup", {**P, "stage": "plan", "apply": True}),
     ("paper_cut_in", {**P, "stage": "plan", "apply": True, "plan_file": "/tmp/p.json"}),
     ("stringout", {**P, "query": "test", "stage": "plan", "apply": True}),
+    ("music_edit", {**P, "clip": "Theme", "length": "0:30", "stage": "plan", "apply": True}),
 ])
 def test_stages_that_do_not_write_never_ask(monkeypatch, tool, args):
     r, ed = Rec(), Editor("accept")
-    {"online_cleanup": f_online, "paper_cut_in": f_paper_cut_in, "stringout": f_stringout}[tool](monkeypatch, r)
+    {"online_cleanup": f_online, "paper_cut_in": f_paper_cut_in, "stringout": f_stringout,
+     "music_edit": f_music_edit}[tool](monkeypatch, r)
     call(tool, args, ed)
     assert ed.asked == [] and r.writes == 0
 
@@ -327,7 +415,7 @@ def test_every_apply_tool_is_gated_or_listed():
             assert "confirmed" in inspect.signature(getattr(server, t.name)).parameters, f"{t.name} has apply but no gate"
 
 
-def test_gated_tools_are_the_expected_twelve():
+def test_gated_tools_are_the_expected_ones():
     gated = sorted(t.name for t in _tools() if "confirmed" in inspect.signature(getattr(server, t.name)).parameters)
-    assert gated == sorted(["group_angles", "group_pair", "label_sequences", "link_media", "notes_in", "online_cleanup",
-                            "paper_cut_in", "project_tidy", "pull", "stringout", "tidy_exports", "version_cut"])
+    assert gated == sorted(["graphics", "group_angles", "group_pair", "label_sequences", "link_media", "music_bed", "music_cut", "music_edit", "music_selects", "notes_in", "online_cleanup",
+                            "paper_cut_in", "project_setup", "project_tidy", "pull", "rough_cut", "rough_mix", "stringout", "tidy_exports", "version_cut"])

@@ -2,7 +2,7 @@
 asked to confirm, built from the tool's own plan (see confirm.py for the mechanism and the confirm_writes setting).
 
 Each function here is a resolver for that tool's `confirmed` parameter; its arguments are the tool's own, by name.
-Not gated on purpose: prep_media (new media files outside any project), output and turnover_package (exports),
+Not gated on purpose: prep_media (new media files outside any project), output, batch_export and turnover_package (exports),
 transcribe / speech_index / speakers / voice_split / sound_tags (background jobs that never touch a bin).
 """
 import datetime as _dt
@@ -289,3 +289,102 @@ def stringout(project: str, query, who, stage, apply: bool, name, max_bites, run
         from . import papercutin
         return papercutin.stringout(project, query, who, stage, False, name, max_bites, run)
     return confirm.ask(ctx, "stringout", apply and stage in ("build", "markers"), project, plan, _cut_line)
+
+
+def _music_line(p: dict) -> str:
+    return (f"Write a new bin {p.get('bin')} with the music edit {p.get('sequence')}: {p.get('clip')} cut to "
+            f"{p.get('length')} s, {p.get('edits')} edit{'' if p.get('edits') == 1 else 's'} ({p.get('quality')})")
+
+
+def music_edit(project: str, stage, apply: bool, choice, run, name, ctx: Context) -> Ask:
+    def plan():
+        from . import musicedit
+        return musicedit.music_edit(project, stage=stage, apply=False, choice=choice, run=run, name=name)
+    return confirm.ask(ctx, "music_edit", apply and stage == "build", project, plan, _music_line)
+
+
+def _cutdown_line(p: dict) -> str:
+    return (f"Write a new bin {p.get('bin')} with the sequence {p.get('sequence')}: {p.get('clip')} cut to {p.get('song')}, "
+            f"{p.get('shots')} shots, {p.get('length')} s")
+
+
+def music_cut(project: str, stage, apply: bool, run, name, ctx: Context) -> Ask:
+    def plan():
+        from . import musiccut
+        return musiccut.music_cut(project, stage=stage, apply=False, run=run, name=name)
+    return confirm.ask(ctx, "music_cut", apply and stage == "build", project, plan, _cutdown_line)
+
+
+def _roughcut_line(p: dict) -> str:
+    return (f"Write a new bin {p.get('bin')} with the sequence {p.get('sequence')}: {p.get('clip')} cleaned from "
+            f"{p.get('source_length')} s to {p.get('length')} s, {p.get('pieces')} pieces")
+
+
+def rough_cut(project: str, stage, apply: bool, run, name, ctx: Context) -> Ask:
+    def plan():
+        from . import roughcut
+        return roughcut.rough_cut(project, stage=stage, apply=False, run=run, name=name)
+    return confirm.ask(ctx, "rough_cut", apply and stage == "build", project, plan, _roughcut_line)
+
+
+def _mix_line(p: dict) -> str:
+    n = p.get("sequences")
+    return (f"Write a new bin {p.get('bin')} with mixed copies of {n} sequence{'' if n == 1 else 's'} "
+            f"({', '.join((p.get('names') or [])[:4])}{', ...' if len(p.get('names') or []) > 4 else ''}): clip gain on {p.get('clips')} clips")
+
+
+def rough_mix(project: str, stage, apply: bool, run, ctx: Context) -> Ask:
+    def plan():
+        from . import roughmix
+        return roughmix.rough_mix(project, stage=stage, apply=False, run=run)
+    return confirm.ask(ctx, "rough_mix", apply and stage == "build", project, plan, _mix_line)
+
+
+def _bed_line(p: dict) -> str:
+    n = p.get("cuts")
+    return (f"Write a new bin {p.get('bin')} with copies of {n} cut{'' if n == 1 else 's'} "
+            f"({', '.join((p.get('names') or [])[:4])}{', ...' if len(p.get('names') or []) > 4 else ''}) with music at {p.get('level_db')} dB")
+
+
+def music_bed(project: str, stage, apply: bool, run, ctx: Context) -> Ask:
+    def plan():
+        from . import musicbed
+        return musicbed.music_bed(project, stage=stage, apply=False, run=run)
+    return confirm.ask(ctx, "music_bed", apply and stage == "build", project, plan, _bed_line)
+
+
+def _musicsel_line(p: dict) -> str:
+    n = p.get("songs")
+    return f"Write a new bin {p.get('bin')} with {p.get('sequence')}: a {p.get('kind')} sequence of {n} song{'' if n == 1 else 's'}, {p.get('length')}"
+
+
+def music_selects(project: str, stage, apply: bool, run, name, ctx: Context) -> Ask:
+    def plan():
+        from . import musicselects
+        return musicselects.music_selects(project, stage=stage, apply=False, run=run, name=name)
+    return confirm.ask(ctx, "music_selects", apply and stage == "build", project, plan, _musicsel_line)
+
+
+def _gfx_line(p: dict) -> str:
+    n = p.get("cuts")
+    return (f"Write a new bin {p.get('bin')} with copies of {n} cut{'' if n == 1 else 's'} "
+            f"({', '.join((p.get('names') or [])[:4])}{', ...' if len(p.get('names') or []) > 4 else ''}) with {p.get('graphic')} over the picture")
+
+
+def graphics(project, stage, apply: bool, run, ctx: Context) -> Ask:
+    def plan():
+        from . import graphics as g
+        return g.graphics(project, stage=stage, apply=False, run=run)
+    return confirm.ask(ctx, "graphics", apply and stage == "build", project, plan, _gfx_line)
+
+
+def _setup_line(p: dict) -> str:
+    return (f"In {p.get('project')}: make {_n(len(p.get('new_bins') or []), 'new bin')}, link {_n(p.get('shots', 0), 'clip')} and assemble "
+            f"{_n(p.get('days', 0), 'day string-out')} ({p.get('prefix')}_DAY_...). Avid is busy meanwhile")
+
+
+def project_setup(project, stage, apply: bool, run, ctx: Context) -> Ask:
+    def plan():
+        from . import setup_project as s
+        return s.project_setup(project, stage=stage, apply=False, run=run)
+    return confirm.ask(ctx, "project_setup", apply and stage == "build", project, plan, _setup_line)

@@ -37,6 +37,9 @@ USES = {
         "CloseBin", "DuplicateBinItems", "GetAppInfo", "GetMobTrackInfo", "MoveBinItems", "OpenBin",
         "SetMobInfo"]),
     "papercutin": ("paper_cut_in, stringout (markers and opening the new bin)", ["AddMarkers", "GetMarkers"]),
+    "setup_project": ("project_setup", [
+        "CreateSequence", "DoCommand", "GetViewerMobs", "LinkFile", "LoadMobsIntoViewer", "SetMobInfo", "SetPosition"]),
+    "batchexport": ("batch_export", ["GetListOfExportSettings", "LoadSetting"]),
     "output": ("output, turnover_package", ["ExportFile", "GetAppInfo", "GetListOfExportSettings"]),
     "livebins": ("every tool that changes or exports from an open project", [
         "CloseBin", "CreateBin", "GetBins", "OpenBin"]),

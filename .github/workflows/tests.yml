@@ -1,9 +1,11 @@
 # Runs the tests on every push to main and every pull request. They need no Avid and no real project.
+# A push that changes only .md files is skipped: no test reads them, and Mac runners are scarce.
 name: tests
 
 on:
   push:
     branches: [main, "claude/**"]
+    paths-ignore: ["**.md"]
   pull_request:
   workflow_call:
 

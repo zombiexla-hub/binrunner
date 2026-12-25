@@ -1,24 +1,24 @@
 # Binrunner: MCP server for Avid Media Composer
 
-**Assistant editor. Junior editor. Mastering expert.** An AI editor for Avid Media Composer on macOS, run by your AI
+**Assistant editor. Story producer. Junior editor. Mastering expert.** An AI editor for Avid Media Composer on macOS, run by your AI
 agent over MCP. Written by a working reality-TV editor at [LionRose](https://lionrose.ai).
 
 **Every job in the bay, cut your way.** Product page and 30-second demo: [lionrose.ai/p-binrunner](https://lionrose.ai/p-binrunner.html)
 
 [![Watch the 30-second Binrunner demo](https://lionrose.ai/products/video/binrunner-demo.jpg)](https://lionrose.ai/p-binrunner.html#watch)
 
-Binrunner gives Claude, or any MCP client, the work of an assistant editor and a junior editor:
+Binrunner gives Claude, or any MCP client, the work of an assistant editor, a story producer and a junior editor:
 
 - **Transcription.** Interviews become searchable text on your own Mac.
 - **Image recognition.** Describe a shot and it finds it, b-roll included.
-- **Selects and rough assemblies.** It pulls bites by topic, or builds a sequence in Avid from your paper cut.
+- **Story producing.** Pulls bites by topic and strings them together, from a subject or your paper cut.
+- **Music editing.** Creates playlists and selects, adds music to cuts, cuts to length and cuts to the beat.
 - **Online and mastering.** It cleans up the online copy, checks the conform, preps the sound turnover and exports the master.
 - **The assistant editor's list.** Dailies checks, group clips, versions, notes onto locators, cue sheets, legal logs.
 
 It already follows your house rules, from naming to track layout, and we have used it to build rough cuts and finished
-one-minute cuts in Avid. **Coming soon:** those cutting recipes in this public release, training it on your own cuts so
-it learns to edit the way you edit, and in time every job in the edit bay. You bring the sensibilities. It brings the
-hours.
+one-minute cuts in Avid. **Coming soon:** training it on your own cuts so it learns to edit the way you edit, and in
+time every job in the edit bay. You bring the sensibilities. It brings the hours.
 
 It reads Avid's own bin files directly and uses Media Composer's local API when Avid is open.
 
@@ -50,7 +50,7 @@ project files. Avid does not document or support this use; see [COMPATIBILITY.md
 speaker model run locally, and so does the picture model. Two things go online: `music_registry` asks YouTube for the
 public title of a video ID it finds in a music file name (switch it off with `youtube_lookup: false`), and the local models are
 downloaded from Hugging Face the first time they are used: `picture_index` (about 600 MB), the `picture_search`
-second check (about 3.5 GB) and `sound_tags`. What your MCP client (the AI you connect) does with tool results is up to that client.
+second check (about 3.5 GB), the subject test of `rough_cut` (about 620 MB) and `sound_tags`. What your MCP client (the AI you connect) does with tool results is up to that client.
 
 **Will it change my show?** Edits need a duplicate project that you name, and `apply`. Exports are the exception: they may run on
 any open project and tidy up after themselves (see [below](#work-on-a-duplicate-of-your-project)). Every write is planned first and
@@ -181,6 +181,15 @@ review) and **BR Master** (your delivery codec, no burn).
 | `output` | Client preview with timecode burn-in, master, or sound-turnover AAF. Any open project; see the note above on what it does to the cut's bin. |
 | `paper_cut_in` | A paper cut (interview + quote per bite) becomes a string-out in a new bin. In and out are placed from the quoted words in the source audio, each start and ending is confirmed by a re-listen, and every bite gets a cut-in marker. |
 | `stringout` | Topic string-out: every bite where the cast talks about a subject, found in the transcripts and cut clean from the words, as one sequence in a new bin. |
+| `music_edit` | Cut a song to a length, or to the length of a cut: joins on the beat where the song repeats, keeps its own ending, and lays it out in a new bin with audio dissolves. Renders a preview of every option first. |
+| `music_cut` | Cut footage to a song: picture cuts land on the beat, a long clip is split with a punch-in, landscape clips can fill a vertical frame. A new sequence in a new bin. |
+| `music_selects` | Music playlists and selects: whole songs, or the best stretch of each, picked and ordered by name, tempo or energy, as one sequence in a new bin with a list and a preview. |
+| `music_bed` | Music for a set of finished cuts: the song that fits each cut's length best, cut on the beat, no repeats within the set while another fits. Copies with the music on their own tracks in a new bin. |
+| `rough_cut` | First cleaning pass over a string-out or a day's footage: takes out shaky stretches and, when you name a subject, the stretches where it is not in frame. All tracks stay in sync. A new sequence in a new bin. |
+| `rough_mix` | Clip gain across a cut, per track, in dB or to a measured loudness. Mixed copies in a new bin. |
+| `project_setup` | Camera files to a project ready to cut: unique shots, ProRes media, bins in folders, linked clips, one string-out per shoot day. |
+| `graphics` | Title cards from text and watermarks from a logo, drawn as graphics with alpha and laid over the picture on their own track. Copies in a new bin. |
+| `batch_export` | Export a list of cuts one after the other, then an upload file per platform (Instagram, TikTok, YouTube), checked against its published specification. |
 | `prep_media`, `transcribe` | Media prep and transcription outside Avid; new files only, never overwrites. |
 
 ## Safety rules

@@ -416,6 +416,163 @@ def stringout(project: str, query: str, who: str | None = None, stage: str = "pl
     return go(project, query, who, stage, apply, name, max_bites, run)
 
 
+@mcp.tool(description="Music edit: cut a song to a length (length='0:30' or seconds, or sequence=<a cut> to fit it), joining "
+                      "on the beat at a place where the song repeats, and keeping its own ending. clip = the song's clip in "
+                      "the project. stage='plan' finds up to three edits and renders each as a WAV to listen to (writes no "
+                      "bin); a 'by_ear' or 'dissolve' result must be listened to before building. stage='build' (apply=true, "
+                      "Avid closed) writes the chosen one (choice=1..3) as a sequence with audio dissolves in a new bin "
+                      "'_BINRUNNER/BR MUSIC <date>' in the duplicate. ending='fade' fades out instead. tolerance = seconds "
+                      "the result may be off; when nothing fits, the lengths that do work are listed.")
+def music_edit(project: str, clip: str | None = None, length: str | float | None = None, sequence: str | None = None,
+               stage: str = "plan", apply: bool = False, tolerance: float = 1.0, ending: str = "song",
+               bin: str | None = None, dissolve: int = 2, choice: int | None = None, run: str | None = None,
+               name: str | None = None, confirmed: _gate(gates.music_edit) = None) -> dict:
+    from .musicedit import music_edit as go
+    no = confirm.verdict(confirmed, project, "music_edit")
+    if no:
+        return no
+    return go(project, clip, length, sequence, stage, apply, tolerance, ending, bin, dissolve, choice, run, name)
+
+
+@mcp.tool(description="Cut footage to music: a one-minute piece (or any length) from an existing sequence of selects, a "
+                      "string-out or a rough cut. sequence = the footage in order; clip = the song's clip in the project. "
+                      "The song is brought to length like music_edit, every clip gets its share of the time, picture cuts "
+                      "land on the bass hits, and a long clip is split with a punch-in (punch = percent, 0 = off; shot = "
+                      "seconds per shot). vertical=true fills a 9:16 frame with landscape clips (the source sequence must "
+                      "be vertical already). stage='plan' gives the shot list and a music preview; stage='build' "
+                      "(apply=true, Avid closed) writes a new sequence in a new bin '_BINRUNNER/BR CUTDOWN <date>' in the "
+                      "duplicate. The source sequence is not changed; its sound is left out.")
+def music_cut(project: str, sequence: str | None = None, clip: str | None = None, length: str | float = "1:05",
+              stage: str = "plan", apply: bool = False, tolerance: float = 3.5, vertical: bool = False, punch: int = 40,
+              shot: float = 6.0, bin: str | None = None, ending: str = "song", run: str | None = None,
+              name: str | None = None, confirmed: _gate(gates.music_cut) = None) -> dict:
+    from .musiccut import music_cut as go
+    no = confirm.verdict(confirmed, project, "music_cut")
+    if no:
+        return no
+    return go(project, sequence, clip, length, stage, apply, tolerance, vertical, punch, shot, bin, ending, run, name)
+
+
+@mcp.tool(description="Rough cut: a first cleaning pass over a string-out or a day's footage in a sequence. Takes out the "
+                      "stretches where the camera shakes (steady=true) and, when subject is given (plain words such as 'a "
+                      "bird' or 'a woman at a desk'), the stretches where it is not in frame; what is left is closed up on all "
+                      "tracks in sync. stage='plan' says clip by clip what stays (a long scan runs in the background: call "
+                      "plan again until it is done); stage='build' (apply=true, Avid closed) writes a new sequence in a new "
+                      "bin '_BINRUNNER/BR ROUGHCUT <date>' in the duplicate. The source sequence is not changed. The subject "
+                      "test needs the picture extra and downloads its model (OWLv2, about 620 MB, from Hugging Face) on first use.")
+def rough_cut(project: str, sequence: str | None = None, subject: str | None = None, steady: bool = True,
+              stage: str = "plan", apply: bool = False, min_piece: float = 1.0, bin: str | None = None,
+              run: str | None = None, name: str | None = None, confirmed: _gate(gates.rough_cut) = None) -> dict:
+    from .roughcut import rough_cut as go
+    no = confirm.verdict(confirmed, project, "rough_cut")
+    if no:
+        return no
+    return go(project, sequence, subject, steady, stage, apply, min_piece, bin, run, name)
+
+
+@mcp.tool(description="Rough mix: set clip gain across a cut so it plays at listening levels. levels maps sound tracks to dB or "
+                      "to a loudness measured clip by clip, such as {'A1-A2': -5, 'A3-A4': '-24 LUFS'}. sequence = one name "
+                      "or a list; bin alone = every sequence in it. stage='plan' lists every clip with its old and new gain; "
+                      "stage='build' (apply=true, Avid closed) writes mixed copies in a new bin '_BINRUNNER/BR MIX <date>' in "
+                      "the duplicate. Edits, pan and volume automation stay as they are; sources are not changed.")
+def rough_mix(project: str, levels: dict | None = None, sequence: str | list[str] | None = None, bin: str | None = None,
+              stage: str = "plan", apply: bool = False, run: str | None = None,
+              confirmed: _gate(gates.rough_mix) = None) -> dict:
+    from .roughmix import rough_mix as go
+    no = confirm.verdict(confirmed, project, "rough_mix")
+    if no:
+        return no
+    return go(project, levels, sequence, bin, stage, apply, run)
+
+
+@mcp.tool(description="Batch export: every named sequence, or every sequence in a bin, exported from Avid one after the other, "
+                      "then an upload file for each platform (instagram, tiktok, youtube) made to its published specification, "
+                      "sound at -14 LUFS. stage='plan' lists the work; 'start' (apply=true) runs it in the background, Avid "
+                      "is busy meanwhile; 'status' shows how far it is and what each file measured; 'stop' ends it after the "
+                      "current cut. A cut that already has a master is not exported again and files are never overwritten. "
+                      "stage='setting' (apply=true) adds an export setting of another frame size to Avid, copied from one it "
+                      "has: base, export_setting (new name), size '1080x1920', rate.")
+def batch_export(project: str | None = None, sequences: str | list[str] | None = None, bin: str | None = None,
+                 platforms: str | list[str] | None = None, export_setting: str | None = None, stage: str = "plan",
+                 apply: bool = False, base: str | None = None, size: str | None = None, rate: str = "23.976") -> dict:
+    from .batchexport import batch_export as go
+    return go(project, sequences, bin, platforms, export_setting, stage, apply, base, size, rate)
+
+
+@mcp.tool(description="Music bed: find music for a set of finished cuts and lay it under them. Every song in songs_bin (or the "
+                      "ones named in songs) is analysed; each cut gets the song that fits its length best, cut on the beat, and "
+                      "songs are not repeated within the set while another one fits. sequences = one name or a list; bin alone "
+                      "= every sequence in it. tracks such as 'A3-A4' (default: the first free pair), level in dB. stage='plan' "
+                      "gives the choices with a preview each; stage='build' (apply=true, Avid closed) writes copies with the "
+                      "music in a new bin '_BINRUNNER/BR MUSIC BED <date>' in the duplicate. The cuts are not changed.")
+def music_bed(project: str, sequences: str | list[str] | None = None, bin: str | None = None, songs_bin: str | None = None,
+              songs: str | list[str] | None = None, tracks: str | None = None, level: float = -15.0, stage: str = "plan",
+              apply: bool = False, run: str | None = None, confirmed: _gate(gates.music_bed) = None) -> dict:
+    from .musicbed import music_bed as go
+    no = confirm.verdict(confirmed, project, "music_bed")
+    if no:
+        return no
+    return go(project, sequences, bin, songs_bin, songs, tracks, level, stage, apply, run)
+
+
+@mcp.tool(description="Music playlists and selects: one sequence of a project's music to listen through and pull from. "
+                      "kind='playlist' = whole songs; kind='selects' = the best stretch of each (parts: peak, open, end; seconds "
+                      "each). songs_bin = the music bin, or songs = names. Every song gets a tempo and an energy (low, mid, high, "
+                      "compared with the other songs heard). Narrow with match (words in the name), bpm ('110-130'), energy, count; "
+                      "order = bin, name, bpm or energy. It does not know genre or mood. stage='plan' gives the list, a CSV and a "
+                      "preview of selects (a big library: call again until done); stage='build' (apply=true, Avid closed) writes "
+                      "the sequence in a new bin '_BINRUNNER/BR MUSIC PLAYLIST <date>' or 'BR MUSIC SELECTS <date>' in the duplicate.")
+def music_selects(project: str, kind: str = "selects", songs_bin: str | None = None, songs: str | list[str] | None = None,
+                  match: str | list[str] | None = None, bpm: str | float | None = None, energy: str | list[str] | None = None,
+                  order: str = "bin", count: int | None = None, parts: str | list[str] | None = None, seconds: float = 20.0,
+                  gap: float = 1.0, stage: str = "plan", apply: bool = False, run: str | None = None, name: str | None = None,
+                  confirmed: _gate(gates.music_selects) = None) -> dict:
+    from .musicselects import music_selects as go
+    no = confirm.verdict(confirmed, project, "music_selects")
+    if no:
+        return no
+    return go(project, kind, songs_bin, songs, match, bpm, energy, order, count, parts, seconds, gap, stage, apply, run, name)
+
+
+@mcp.tool(description="Title cards and watermarks. stage='make' (apply=true) draws a full-frame graphic with alpha as a new "
+                      "file: a title card from text, or a watermark from image (a logo with a transparent background); name, "
+                      "frame ('1080x1920'), place ('top right', 'bottom left', 'center' ...), size (text height or logo width in "
+                      "pixels), opacity in percent, seconds, fade, ink and panel colours (panel 'none' = no box). Look at the "
+                      "still it returns, then bring the file in with link_media. stage='plan' puts the linked clip on a video "
+                      "track above everything in the named sequences, or every sequence of bin: over the whole cut, or from "
+                      "`at` for `seconds`. stage='build' (apply=true, Avid closed) writes copies in a new bin '_BINRUNNER/BR GFX "
+                      "<date>' in the duplicate. The cuts are not changed.")
+def graphics(project: str | None = None, stage: str = "plan", apply: bool = False, name: str | None = None, frame: str | None = None,
+             text: str | None = None, image: str | None = None, place: str | None = None, size: int | None = None, opacity: int = 70,
+             font: str | None = None, ink: str = "#F4EFE3", panel: str = "#0C2540", seconds: float | None = None,
+             fade: float | None = None, margin: int | None = None, rate: str = "23.976", clip: str | None = None,
+             sequences: str | list[str] | None = None, bin: str | None = None, at: str | float | None = None,
+             run: str | None = None, confirmed: _gate(gates.graphics) = None) -> dict:
+    from .graphics import graphics as go
+    no = confirm.verdict(confirmed, project, "graphics")
+    if no:
+        return no
+    return go(project, stage, apply, name, frame, text, image, place, size, opacity, font, ink, panel, seconds, fade, margin, rate,
+              clip, sequences, bin, at, run)
+
+
+@mcp.tool(description="Set up a project from folders of camera files. stage='plan' (sources = local folders or files) reads every "
+                      "video: unique shots, shoot days, what would be made. stage='prep' (apply=true) makes ProRes LT media in the "
+                      "background: one frame rate, Rec.709, upright, two mono tracks, time of day as timecode; the camera files are "
+                      "only read. stage='status' and 'stop' follow it. stage='build' (apply=true, the project open in Avid) makes the "
+                      "bins in folders, links the media with shoot day and camera filled in, and has Avid assemble one string-out per "
+                      "shoot day, named <prefix>_DAY_<YYMMDD>. Each stage picks up where it was. The empty project itself is made by "
+                      "the editor in Avid (File > New Project) and must be one Binrunner may write in.")
+def project_setup(project: str, stage: str = "plan", apply: bool = False, sources: str | list[str] | None = None,
+                  prefix: str | None = None, rate: str = "23.976", out_dir: str | None = None, bins: list[str] | None = None,
+                  run: str | None = None, confirmed: _gate(gates.project_setup) = None) -> dict:
+    from .setup_project import project_setup as go
+    no = confirm.verdict(confirmed, project, "project_setup")
+    if no:
+        return no
+    return go(project, stage, apply, sources, prefix, rate, out_dir, bins, run)
+
+
 @mcp.tool(description="Speaker labels (read-only for Avid): tells the cast member from the interviewer in each interview, "
                       "so `pull`, `stringout` and `speech_search` drop interviewer lines by VOICE, not by wording. The "
                       "interviews are calls with both voices on one track: short windows of each transcript segment get a "
