@@ -44,7 +44,7 @@ Composer are trademarks of Avid Technology, Inc.
 directly and, when Media Composer is open, through its local API.
 
 **Do I need Avid's SDK or a partner agreement?** No. Binrunner uses your own installed Media Composer and your own
-project files. Avid does not document or support this use; see [COMPATIBILITY.md](COMPATIBILITY.md).
+project files. Avid does not document or support this use; see [COMPATIBILITY.md](https://github.com/zombiexla-hub/binrunner/blob/main/COMPATIBILITY.md).
 
 **Does my footage leave my machine?** Binrunner does not upload media, bins or transcripts. Transcription and the
 speaker model run locally, and so does the picture model. Two things go online: `music_registry` asks YouTube for the
@@ -60,7 +60,7 @@ checked by reading the saved bin back. If your client can ask questions, you con
 **Windows?** Not built and not tested.
 
 ## Requirements
-- macOS with Media Composer (tested: 2026.8 on Apple silicon; see [COMPATIBILITY.md](COMPATIBILITY.md) for what
+- macOS with Media Composer (tested: 2026.8 on Apple silicon; see [COMPATIBILITY.md](https://github.com/zombiexla-hub/binrunner/blob/main/COMPATIBILITY.md) for what
   that means, other versions, and what still works if Avid's local API changes). Bin and file tools work without
   Avid running.
 - Python 3.11+
@@ -71,7 +71,7 @@ checked by reading the saved bin back. If your client can ask questions, you con
 ## Install
 ```sh
 python3 -m venv ~/.binrunner/venv
-~/.binrunner/venv/bin/pip install git+https://github.com/zombiexla-hub/binrunner.git
+~/.binrunner/venv/bin/pip install binrunner
 ~/.binrunner/venv/bin/binrunner-setup
 ```
 `binrunner-setup` writes `~/.binrunner/config.yaml` (read-only defaults) and extracts Media Composer's local API
@@ -227,12 +227,12 @@ faults in a scratch copy; pass = zero misses, zero false alarms).
 Binrunner is a product of LionRose Entertainment Inc., Los Angeles: [lionrose.ai](https://lionrose.ai).
 - Something broke or is missing: open an [issue](https://github.com/zombiexla-hub/binrunner/issues) with your macOS and Media Composer versions.
   Leave out show names, bins and transcripts.
-- A security problem: see [SECURITY.md](SECURITY.md).
+- A security problem: see [SECURITY.md](https://github.com/zombiexla-hub/binrunner/blob/main/SECURITY.md).
 - Anything else: info@lionrose.ai
 
 ## License
-Copyright 2026 LionRose Entertainment Inc. The code is under Apache-2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-The Binrunner name is not part of that license: see [TRADEMARKS.md](TRADEMARKS.md). To contribute, read
-[CONTRIBUTING.md](CONTRIBUTING.md) first.
+Copyright 2026 LionRose Entertainment Inc. The code is under Apache-2.0: see [LICENSE](https://github.com/zombiexla-hub/binrunner/blob/main/LICENSE) and [NOTICE](https://github.com/zombiexla-hub/binrunner/blob/main/NOTICE).
+The Binrunner name is not part of that license: see [TRADEMARKS.md](https://github.com/zombiexla-hub/binrunner/blob/main/TRADEMARKS.md). To contribute, read
+[CONTRIBUTING.md](https://github.com/zombiexla-hub/binrunner/blob/main/CONTRIBUTING.md) first.
 
 Dependencies keep their own licences (pyavb, pyaaf2, mcp, grpcio, protobuf, numpy, PyYAML).

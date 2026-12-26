@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-26)
 First public release. 56 MCP tools across four AE roles:
 - **Night AE (read-only):** status, bins, where_is, what_changed, media_check, bin_lint, open_bins, pair_check,
   dailies_report, transcript_tracker, handoff_notes, transcribe.
