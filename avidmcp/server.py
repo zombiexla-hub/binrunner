@@ -36,7 +36,7 @@ try:
     from importlib.metadata import version as _version
     __version__ = _version("binrunner")
 except Exception:
-    __version__ = "0.1.0"
+    __version__ = "0.1.1"
 
 mcp = MCPServer(
     name="binrunner",

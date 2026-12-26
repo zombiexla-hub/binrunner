@@ -75,3 +75,27 @@ def test_setting_doc_changes_size_rate_and_mix():
     assert ">TALL<" in doc and "9//16" in doc and "24000//1001" in doc and "1088" in doc          # not ProRes: stored width is padded to 16
     with pytest.raises(ValueError):
         B.setting_doc(xml, "nope", "TALL", 1080, 1920, "25//1")
+
+
+def gap(path):
+    """Seconds from the first white frame to the first loud sample, as a player would show them."""
+    v = subprocess.run(["ffprobe", "-v", "error", "-f", "lavfi", "-i", f"movie={path},signalstats", "-show_entries", "frame=pts_time:frame_tags=lavfi.signalstats.YAVG",
+                        "-of", "csv=p=0"], capture_output=True, text=True).stdout.split()
+    flash = next(float(x.split(",")[0]) for x in v if float(x.split(",")[1]) > 120 * (4 if "mov" in path else 1))
+    a = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-f", "s16le", "-"], capture_output=True).stdout
+    return next(i for i, x in enumerate(memoryview(a).cast("h")) if abs(x) > 1500) / 48000 - flash
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("rate", ["24000/1001", "25/1", "30000/1001", "60/1"])
+def test_sound_plays_with_its_picture(tmp_path, rate):
+    """A flash and a click at the same moment in the master stay together in every upload file."""
+    n, d = map(int, rate.split("/"))
+    at = 24 * d / n
+    m = str(tmp_path / "m.mov")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=black:s=270x480:r={rate}:d=4,drawbox=c=white:t=fill:enable='gte(n,24)'",
+                    "-f", "lavfi", "-i", f"sine=f=1000:r=48000:d=4,volume=0:enable='lt(t,{at})'", "-ac", "2", "-c:v", "prores_ks", "-c:a", "pcm_s24le", m], check=True)
+    for pf in D.PRESETS:
+        out = str(tmp_path / f"{pf}.mp4")
+        assert D.encode(m, pf, out)["ok"]
+        assert abs(gap(out) - gap(m)) < 0.004, (pf, rate, gap(out), gap(m))

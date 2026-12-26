@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.1 (2026-12-26)
+- `batch_export`: upload files play sound and picture together. In 0.1.0 the sound was early by about a frame and a half (62 ms at 23.976). Upload files made with 0.1.0 have this offset; the masters do not. To remake them, move the old upload files away and run the batch again: it uses the masters that are there.
+
 ## 0.1.0 (2026-12-26)
 First public release. 56 MCP tools across four AE roles:
 - **Night AE (read-only):** status, bins, where_is, what_changed, media_check, bin_lint, open_bins, pair_check,

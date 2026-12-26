@@ -15,6 +15,7 @@ PRESETS = {
 }
 TARGET_LUFS, PEAK_CEIL, GAIN_CEIL = -14.0, -1.0, -2.0          # aims the peak at -2: the AAC encode can overshoot by up to 0.7 dB
 LONG_SIDE = 1920
+B_DELAY, AAC_PRIMING = 2, 1024                                 # frames x264 holds back; samples of silence the AAC encoder puts first
 
 
 def platforms_of(names):
@@ -28,7 +29,7 @@ def platforms_of(names):
 
 def probe(path):
     r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name,profile,width,height,pix_fmt,"
-                        "r_frame_rate,has_b_frames,sample_rate,channels,bit_rate,color_primaries,color_transfer,color_space,field_order",
+                        "r_frame_rate,has_b_frames,start_time,sample_rate,channels,bit_rate,color_primaries,color_transfer,color_space,field_order",
                         "-of", "json", path], capture_output=True, text=True)
     d = json.loads(r.stdout or "{}")
     pick = lambda k: next((s for s in d.get("streams") or [] if s.get("codec_type") == k), None)
@@ -68,6 +69,12 @@ def frame(w, h):
     """The size to encode: the master's own shape, its long side at most 1920, both sides even."""
     k = min(1.0, LONG_SIDE / max(w, h))
     return int(round(w * k / 2)) * 2, int(round(h * k / 2)) * 2
+
+
+def sound_delay(num, den):
+    """Samples of silence that start the sound with the picture. Without an edit list (Meta and TikTok refuse one) the
+    first frame plays B_DELAY frames into the file, while the sound would play right after the AAC encoder's own silence."""
+    return max(0, round(B_DELAY * den / num * 48000) - AAC_PRIMING)
 
 
 def refusals(v, a, seconds, platform):
@@ -112,7 +119,7 @@ def encode(master, platform, out):
                                 "-b:v", f"{p['vb']}M", "-maxrate", f"{p['maxrate']}M", "-bufsize", f"{p['vb'] * 2}M",
                                 "-x264-params", f"open-gop=0:keyint={gop}:min-keyint={gop}:scenecut=0:bframes=2:b-adapt=0:cabac=1",
                                 "-r", f"{num}/{den}", "-fps_mode", "cfr", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                                "-color_range", "tv", "-af", f"volume={gain}dB", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", f"{p['ab']}k",
+                                "-color_range", "tv", "-af", f"volume={gain}dB,aresample=48000,adelay={sound_delay(num, den)}S:all=1", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", f"{p['ab']}k",
                                 "-movflags", "+faststart", "-use_editlist", "0", part], capture_output=True, text=True)
             if r.returncode or not os.path.exists(part):
                 return {"platform": platform, "ok": False, "problems": ["ffmpeg: " + r.stderr[-300:]]}
@@ -132,13 +139,15 @@ def encode(master, platform, out):
 def check(path, platform, size, rate, seconds, peak):
     """What the finished file misses of the platform's specification."""
     p, (v, a, fmt), (order, elst) = PRESETS[platform], probe(path), atoms(path)
-    tests = {"H.264 High": v["codec_name"] == "h264" and v.get("profile") == "High", "4:2:0 8-bit": v["pix_fmt"] == "yuv420p",
+    num, den = map(int, rate.split("/"))
+    lead = float(v.get("start_time") or 0) - float(a.get("start_time") or 0)
+    tests = {"sound starts with the picture": abs(lead - (sound_delay(num, den) + AAC_PRIMING) / 48000) < 0.002, "H.264 High": v["codec_name"] == "h264" and v.get("profile") == "High", "4:2:0 8-bit": v["pix_fmt"] == "yuv420p",
              f"{size[0]}x{size[1]}": (v["width"], v["height"]) == tuple(size), "frame rate kept": v["r_frame_rate"] == rate,
              "progressive": v.get("field_order", "progressive") == "progressive",
              "BT.709": (v.get("color_primaries"), v.get("color_transfer"), v.get("color_space")) == ("bt709",) * 3,
              "AAC 48 kHz stereo": (a["codec_name"], a["sample_rate"], a["channels"]) == ("aac", "48000", 2),
              "index at the front": "moov" in order and "mdat" in order and order.index("moov") < order.index("mdat"), "no edit list": not elst,
-             "length kept": abs(float(fmt["duration"]) - seconds) < 0.1, "true peak under -1 dBTP": peak is None or peak <= PEAK_CEIL + 0.05,
+             "length kept": abs(float(fmt["duration"]) - lead - seconds) < 0.1, "true peak under -1 dBTP": peak is None or peak <= PEAK_CEIL + 0.05,
              "bitrate under the maximum": int(v.get("bit_rate") or 0) <= p["maxrate"] * 1_000_000,
              "file size": p["max_bytes"] is None or int(fmt["size"]) <= p["max_bytes"]}
     return ["not met: " + k for k, ok in tests.items() if not ok]
