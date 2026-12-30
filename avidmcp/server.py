@@ -36,7 +36,7 @@ try:
     from importlib.metadata import version as _version
     __version__ = _version("binrunner")
 except Exception:
-    __version__ = "0.1.1"
+    __version__ = "0.1.2"
 
 mcp = MCPServer(
     name="binrunner",
@@ -471,18 +471,20 @@ def rough_cut(project: str, sequence: str | None = None, subject: str | None = N
 
 
 @mcp.tool(description="Rough mix: set clip gain across a cut so it plays at listening levels. levels maps sound tracks to dB or "
-                      "to a loudness measured clip by clip, such as {'A1-A2': -5, 'A3-A4': '-24 LUFS'}. sequence = one name "
+                      "to a loudness measured clip by clip, such as {'A1-A2': -5, 'A3-A4': '-24 LUFS'}; 'off' leaves a track out, "
+                      "and a track can be named as in Avid: {'MUSIC': 'off'} makes versions without music, and label='NOMUSIC' "
+                      "puts that in their names (default MIX). sequence = one name "
                       "or a list; bin alone = every sequence in it. stage='plan' lists every clip with its old and new gain; "
                       "stage='build' (apply=true, Avid closed) writes mixed copies in a new bin '_BINRUNNER/BR MIX <date>' in "
                       "the duplicate. Edits, pan and volume automation stay as they are; sources are not changed.")
 def rough_mix(project: str, levels: dict | None = None, sequence: str | list[str] | None = None, bin: str | None = None,
-              stage: str = "plan", apply: bool = False, run: str | None = None,
+              stage: str = "plan", apply: bool = False, run: str | None = None, label: str | None = None,
               confirmed: _gate(gates.rough_mix) = None) -> dict:
     from .roughmix import rough_mix as go
     no = confirm.verdict(confirmed, project, "rough_mix")
     if no:
         return no
-    return go(project, levels, sequence, bin, stage, apply, run)
+    return go(project, levels, sequence, bin, stage, apply, run, label)
 
 
 @mcp.tool(description="Batch export: every named sequence, or every sequence in a bin, exported from Avid one after the other, "

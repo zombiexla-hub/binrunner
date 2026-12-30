@@ -1,6 +1,6 @@
 [project]
 name = "binrunner"
-version = "0.1.1"
+version = "0.1.2"
 description = "Binrunner: MCP server for Avid Media Composer. Assistant editor, junior editor and mastering expert, run by your AI agent."
 keywords = ["avid", "media-composer", "mcp", "mcp-server", "model-context-protocol", "video-editing", "post-production", "assistant-editor"]
 readme = "README.md"

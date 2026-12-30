@@ -39,7 +39,8 @@ def test_frame_and_platform_names():
         D.platforms_of(["myspace"])
 
 
-def test_masters_finds_only_this_sequence(tmp_path):
+def test_masters_finds_only_this_sequence(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "playable", lambda f: True)
     d = tmp_path / "260101"; d.mkdir()
     for n in ("CUT_1_MASTER_260101.mov", "CUT_1_MASTER_260101_v2.mov", "CUT_1B_MASTER_260101.mov", "CUT_1_REVIEW_260101.mov"):
         (d / n).write_bytes(b"0" * 1_300_000)
@@ -75,6 +76,37 @@ def test_setting_doc_changes_size_rate_and_mix():
     assert ">TALL<" in doc and "9//16" in doc and "24000//1001" in doc and "1088" in doc          # not ProRes: stored width is padded to 16
     with pytest.raises(ValueError):
         B.setting_doc(xml, "nope", "TALL", 1080, 1920, "25//1")
+
+
+def test_setting_is_found_in_an_older_profile(tmp_path, monkeypatch):
+    block = lambda n: f'<x>\n    <AvClass id="EXst">\n<AvProp name="name" type="string">{n}</AvProp>\n    </AvClass>\n</x>'
+    new, old = tmp_path / "new Settings.xml", tmp_path / "old Settings.xml"
+    new.write_text(block("AAF")); old.write_text(block("ProRes HQ"))
+    monkeypatch.setattr(B, "settings_files", lambda: [str(new), str(old)])
+    assert ">ProRes HQ<" in B.settings_with("ProRes HQ") and ">AAF<" in B.settings_with("AAF")
+    assert ">AAF<" in B.settings_with("nope")
+
+
+def test_batch_stops_when_avid_stops_answering(tmp_path, monkeypatch):
+    monkeypatch.setattr(B, "STATE", str(tmp_path))
+    monkeypatch.setattr(B.store, "connect", lambda: None)
+    monkeypatch.setattr(B.store, "log_run", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setattr(B, "one", lambda p, row: seen.append(row["sequence"]) or (
+        {"sequence": "A", "ok": True, "export": "ok"} if row["sequence"] == "A" else {"sequence": row["sequence"], "ok": False, "export": "API not answering: X"}))
+    json.dump({"project": "P", "platforms": [], "export_setting": "S", "folder": "/x", "cuts": 3, "rows": [{"sequence": s, "master": None} for s in "ABC"]},
+              open(tmp_path / "P.json", "w"))
+    B.work("P")
+    assert seen == ["A", "B"] and len(open(tmp_path / "P.log.jsonl").readlines()) == 1      # B is not marked failed: it is still to do
+    monkeypatch.setattr(B.proj, "find_project", lambda p: "/x/P")
+    out = B.status("P")
+    assert "stopped answering at B" in out["note"] and "2 cuts left" in out["note"] and not out["failed"]
+
+
+def test_half_written_master_does_not_count(tmp_path):
+    f = tmp_path / "X.mov"
+    f.write_bytes(b"\0" * 5000)
+    assert not B.playable(str(f))
 
 
 def gap(path):

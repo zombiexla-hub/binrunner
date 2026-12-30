@@ -21,13 +21,25 @@ def _p(name, what):
     return os.path.join(STATE, f"{name}.{what}")
 
 
+NO_AVID = "API not answering"                               # how guard.check_write's refusal starts
+
+
+def playable(f):
+    """False for a file an export left half-written (Avid froze or quit): it has no index, so it has no length."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f], capture_output=True, text=True)
+    try:
+        return out.returncode == 0 and float(out.stdout.strip()) > 0
+    except ValueError:
+        return False
+
+
 def masters(folder, sequence):
     """Finished masters of this sequence: <outputs>/<project>/<any day>/<sequence>_MASTER_<YYMMDD>[_vN].mov"""
     pat = re.compile(re.escape(output.version_name(sequence, STAGE, "000000")).replace("000000", r"(\d{6})") + r"(?:_v(\d+))?\.(mov|mxf|mp4)$", re.I)
     out = []
     for f in glob.glob(os.path.join(glob.escape(folder), "*", "*")):
         m = pat.match(os.path.basename(f))
-        if m and os.path.getsize(f) > output.HEADER_ONLY:
+        if m and os.path.getsize(f) > output.HEADER_ONLY and playable(f):
             out.append(((m[1], int(m[2] or 1)), f))
     return [f for _, f in sorted(out)]
 
@@ -113,7 +125,7 @@ def start(p, apply):
         return {**p, "stage": "start", "applied": False}
     os.makedirs(STATE, exist_ok=True)
     name = p["project"]
-    for f in (_p(name, "stop"), _p(name, "log.jsonl")):
+    for f in (_p(name, "stop"), _p(name, "halt"), _p(name, "log.jsonl")):
         if os.path.exists(f):
             os.replace(f, f + ".last")
     json.dump(p, open(_p(name, "json"), "w"), indent=1)
@@ -135,7 +147,9 @@ def status(project):
     out = {"ok": True, "stage": "status", "project": name, "running": alive, "cuts": p["cuts"], "done": sum(1 for d in done if d["ok"]),
            "failed": [d for d in done if not d["ok"]], "finished": [d for d in done if d["ok"]][-20:], "folder": p["folder"]}
     left = p["cuts"] - len(done)
-    if left and not alive:
+    if left and not alive and os.path.exists(_p(name, "halt")):
+        out["note"] = open(_p(name, "halt")).read() + f" {left} cuts left."
+    elif left and not alive:
         out["note"] = f"stopped with {left} cuts left: stage='start' again picks up where it was"
     return out
 
@@ -174,6 +188,11 @@ def work(name):
             rec = one(p, row)
         except Exception as e:                              # one bad cut never ends the batch
             rec = {"sequence": row["sequence"], "ok": False, "export": f"{type(e).__name__}: {str(e)[:300]}"}
+        if str(rec["export"]).startswith(NO_AVID):          # the cuts after this one would all fail the same way
+            with open(_p(name, "halt"), "w") as f:
+                f.write(f"Avid stopped answering at {rec['sequence']} ({dt.datetime.now():%H:%M}). Restart Avid, make the export setting again, then stage='start' picks up where it was.")
+            ok = False
+            break
         ok &= rec["ok"]
         with open(_p(name, "log.jsonl"), "a") as f:
             f.write(json.dumps({**rec, "at": dt.datetime.now().isoformat(timespec="seconds")}, default=str) + "\n")
@@ -182,15 +201,21 @@ def work(name):
 
 # ───────── an export setting of another size ─────────
 
-def settings_file():
-    """Avid's settings file of the user profile in use: the newest '<user> Settings.xml'."""
+def settings_files():
+    """Avid's user settings files, one a profile, the newest (the profile in use) first."""
     named = config.setting("avid_settings", None)
     if named:
-        return os.path.expanduser(str(named))
+        return [os.path.expanduser(str(named))]
     f = glob.glob("/Users/Shared/AvidMediaComposer/Avid Users/**/* Settings.xml", recursive=True)
     if not f:
         raise RuntimeError("Avid's user settings file was not found; name it as avid_settings in ~/.binrunner/config.yaml")
-    return max(f, key=os.path.getmtime)
+    return sorted(f, key=os.path.getmtime, reverse=True)
+
+
+def settings_with(base):
+    """The text of the newest settings file that holds the export setting `base`; the newest file when none does."""
+    texts = [open(f, errors="replace").read() for f in settings_files()]
+    return next((t for t in texts if base in dict(_blocks(t))), texts[0])
 
 
 def _blocks(xml):
@@ -244,7 +269,7 @@ def make_setting(base, new, size, rate, apply):
     if not re.fullmatch(r"[\w .()+-]{1,60}", new):
         return {"ok": False, "stage": "setting", "refused": "the new name may hold letters, digits, spaces and . ( ) + - _"}
     try:
-        doc = setting_doc(open(settings_file(), errors="replace").read(), base, new, int(m[1]), int(m[2]), RATES[str(rate)])
+        doc = setting_doc(settings_with(base), base, new, int(m[1]), int(m[2]), RATES[str(rate)])
     except (ValueError, RuntimeError, OSError) as e:
         return {"ok": False, "stage": "setting", "refused": str(e)}
     todo = {"ok": True, "stage": "setting", "export_setting": new, "copied_from": base, "size": f"{m[1]}x{m[2]}", "rate": str(rate)}

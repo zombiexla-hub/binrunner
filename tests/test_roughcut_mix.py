@@ -92,6 +92,41 @@ def test_rough_mix_sets_gain_and_nothing_else(tmp_path):
     assert v["ok"], v
 
 
+def test_rough_mix_leaves_a_track_out(tmp_path):
+    src, sid = cut(tmp_path)
+    want = {1: ("db", -5.0), 2: ("off", 0.0)}
+    clips = roughmix.survey(src, sid, want, 24)
+    j = {"source_bin": "cut.avb", "sequence": "DAY_BR", "mob_id": sid, "tracks": [1, 2], "off": [2], "clips": clips}
+    r, out = {"label": "NOMUSIC", "jobs": [j]}, str(tmp_path / "off.avb")
+    ids = roughmix.write_bin(str(tmp_path), r, out, "260101")
+    v = roughmix.verify(str(tmp_path), out, ids, r)
+    assert v["ok"], v
+    assert not roughmix.survey(out, ids[0], {2: ("db", 0.0)}, 24) and len(roughmix.survey(out, ids[0], {1: ("db", 0.0)}, 24)) == 3
+    from avidmcp import binread
+    assert [i["name"] for i in binread.read_bin(out, with_media=False).to_dict()["items"] if i["kind"] == "sequence"] == ["DAY_NOMUSIC_260101_BR"]
+    j["off"] = []                                                                  # a track that went missing unasked is caught
+    assert not roughmix.verify(str(tmp_path), out, ids, r)["ok"]
+    j["off"] = [1, 2]
+    assert not roughmix.sounding(str(tmp_path), j)
+    j["off"] = [2]
+    assert roughmix.sounding(str(tmp_path), j)
+
+
+def test_a_plan_from_an_older_version_still_builds():
+    assert roughmix.tracks_planned({"levels": {"A10": ["db", -5.0], "A2": ["db", -5.0]}}, {"clips": []}) == [2, 10]
+    assert roughmix.tracks_planned({"levels": {"MUSIC": ["off", 0.0]}}, {"tracks": [7], "clips": []}) == [7]
+
+
+def test_tracks_by_name():
+    names = {7: "SFX 1", 10: "MUSIC 1", 11: "MUSIC 2", 16: "MUSIC OPTIONS 1", 1: ""}
+    want = roughmix.read_levels({"music": "off", "A7": -3})
+    assert roughmix.resolve(want, names) == {7: ("db", -3.0), 10: ("off", 0.0), 11: ("off", 0.0), 16: ("off", 0.0)}
+    assert set(roughmix.resolve(roughmix.read_levels({"MUSIC 1": False}), names)) == {10}
+    for bad in ({"MUS": "off"}, {"MUSIC": "off", "A10": -3}, {"MUSIC": "off", "MUSIC 1": -3}):
+        with pytest.raises(ValueError):
+            roughmix.resolve(roughmix.read_levels(bad), names)
+
+
 @needs_ffmpeg
 def test_loudness_reads_a_tone(tmp_path):
     import subprocess

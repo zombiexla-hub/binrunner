@@ -330,7 +330,8 @@ def rough_cut(project: str, stage, apply: bool, run, name, ctx: Context) -> Ask:
 def _mix_line(p: dict) -> str:
     n = p.get("sequences")
     return (f"Write a new bin {p.get('bin')} with mixed copies of {n} sequence{'' if n == 1 else 's'} "
-            f"({', '.join((p.get('names') or [])[:4])}{', ...' if len(p.get('names') or []) > 4 else ''}): clip gain on {p.get('clips')} clips")
+            f"({', '.join((p.get('names') or [])[:4])}{', ...' if len(p.get('names') or []) > 4 else ''}): clip gain on {p.get('clips')} clips"
+            + (f", {p['clips_left_out']} clips left out" if p.get("clips_left_out") else ""))
 
 
 def rough_mix(project: str, stage, apply: bool, run, ctx: Context) -> Ask:

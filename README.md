@@ -186,7 +186,7 @@ review) and **BR Master** (your delivery codec, no burn).
 | `music_selects` | Music playlists and selects: whole songs, or the best stretch of each, picked and ordered by name, tempo or energy, as one sequence in a new bin with a list and a preview. |
 | `music_bed` | Music for a set of finished cuts: the song that fits each cut's length best, cut on the beat, no repeats within the set while another fits. Copies with the music on their own tracks in a new bin. |
 | `rough_cut` | First cleaning pass over a string-out or a day's footage: takes out shaky stretches and, when you name a subject, the stretches where it is not in frame. All tracks stay in sync. A new sequence in a new bin. |
-| `rough_mix` | Clip gain across a cut, per track, in dB or to a measured loudness. Mixed copies in a new bin. |
+| `rough_mix` | Clip gain across a cut, per track, in dB or to a measured loudness, or a track left out (versions without music). Mixed copies in a new bin. |
 | `project_setup` | Camera files to a project ready to cut: unique shots, ProRes media, bins in folders, linked clips, one string-out per shoot day. |
 | `graphics` | Title cards from text and watermarks from a logo, drawn as graphics with alpha and laid over the picture on their own track. Copies in a new bin. |
 | `batch_export` | Export a list of cuts one after the other, then an upload file per platform (Instagram, TikTok, YouTube), checked against its published specification. |

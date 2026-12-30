@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 (2026-12-30)
+- `rough_mix`: a track can be left out by number or by its name in Avid (`{"MUSIC": "off"}`), for versions without music. `label` names the copies and their bin.
+- `batch_export`: a batch stops when Avid stops answering and says at which cut. Start it again and it picks up there. A half-written master no longer counts as done: that cut is exported again.
+- `batch_export`: `stage='setting'` finds the base export setting in any Avid user profile on the Mac, not only the newest one.
+
 ## 0.1.1 (2026-12-26)
 - `batch_export`: upload files play sound and picture together. In 0.1.0 the sound was early by about a frame and a half (62 ms at 23.976). Upload files made with 0.1.0 have this offset; the masters do not. To remake them, move the old upload files away and run the batch again: it uses the masters that are there.
 

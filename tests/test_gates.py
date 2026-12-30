@@ -152,7 +152,7 @@ def f_rough_cut(mp, r):
 
 
 def f_rough_mix(mp, r):
-    def fake(p, levels=None, sequence=None, bin=None, stage="plan", apply=False, run=None):
+    def fake(p, levels=None, sequence=None, bin=None, stage="plan", apply=False, run=None, label=None):
         if stage != "build":
             return {"ok": True, "stage": "plan"}
         return r.write({"ok": True, "stage": stage, "applied": True}) if apply else r.plan(
