@@ -1,4 +1,4 @@
-# Binrunner: MCP server for Avid Media Composer
+# Binrunner™: MCP server for Avid Media Composer
 
 **Assistant editor. Story producer. Junior editor. Mastering expert.** An AI editor for Avid Media Composer on macOS, run by your AI
 agent over MCP. Written by a working reality-TV editor at [LionRose](https://lionrose.ai).
@@ -232,7 +232,8 @@ Binrunner is a product of LionRose Entertainment Inc., Los Angeles: [lionrose.ai
 
 ## License
 Copyright 2026 LionRose Entertainment Inc. The code is under Apache-2.0: see [LICENSE](https://github.com/zombiexla-hub/binrunner/blob/main/LICENSE) and [NOTICE](https://github.com/zombiexla-hub/binrunner/blob/main/NOTICE).
-The Binrunner name is not part of that license: see [TRADEMARKS.md](https://github.com/zombiexla-hub/binrunner/blob/main/TRADEMARKS.md). To contribute, read
+Binrunner is a trademark of LionRose Entertainment Inc. U.S. trademark application pending (Serial No. 50296522).
+The name is not part of the code license: see [TRADEMARKS.md](https://github.com/zombiexla-hub/binrunner/blob/main/TRADEMARKS.md). To contribute, read
 [CONTRIBUTING.md](https://github.com/zombiexla-hub/binrunner/blob/main/CONTRIBUTING.md) first.
 
 Dependencies keep their own licences (pyavb, pyaaf2, mcp, grpcio, protobuf, numpy, PyYAML).

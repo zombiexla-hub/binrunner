@@ -1,4 +1,6 @@
-# Using the Binrunner name
+# Using the Binrunner™ name
+
+Binrunner is a trademark of LionRose Entertainment Inc. U.S. trademark application pending (Serial No. 50296522).
 
 The code is under the Apache License 2.0. The names "Binrunner" and "LionRose" and their logos are not: they are
 trademarks of LionRose Entertainment Inc., and section 6 of the license does not grant rights to them.
